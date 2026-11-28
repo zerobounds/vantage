@@ -227,6 +227,15 @@ describe('controller', () => {
     expect(desktop.pageBlocked.getSnapshot()).toBe(false)
   })
 
+  it('uses a code when the Host is on another machine (its loopback callback is out of reach)', async () => {
+    const signIn = vi.fn((method: 'browser' | 'device') => ok(attempt({ method, authorizeUrl: null, userCode: 'ABCD-EFGH' })))
+    const open = vi.fn(() => null)
+    const zb = new ZeroboundsController(remote({ signIn }), env({ remoteHost: true, open }))
+    await zb.signInWithBrowser()
+    expect(signIn).toHaveBeenCalledWith('device')
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it('follows the attempt until the key lands, then reads usage and the profile', async () => {
     let tick: (() => void) | undefined
     const account = vi.fn(() => ok(ACCOUNT))

@@ -56,9 +56,10 @@ function openDetached(url: string): Window | null {
 }
 
 /** The page's own window opening and timers. */
-function browserEnvironment(): ControllerEnvironment {
+function browserEnvironment(remoteHost: boolean): ControllerEnvironment {
   return {
     desktop: 'dshDesktop' in globalThis,
+    remoteHost,
     open: (url) => {
       const tab = openDetached(url)
       if (tab !== null && url === '') {
@@ -81,7 +82,8 @@ function browserEnvironment(): ControllerEnvironment {
  * @param ctx - Client root context.
  */
 export function apply(ctx: Context): void {
-  const zb = new ZeroboundsController(ctx.remote.zerobounds as unknown as ZeroboundsRemote, browserEnvironment())
+  const remote = ctx.remote.zerobounds as unknown as ZeroboundsRemote
+  const zb = new ZeroboundsController(remote, browserEnvironment(!ctx.remote.$host.isLoopback))
   const hooks = hooksOf(zb)
   const openLink = (url: string): void => { openDetached(url) }
   const signOut = (): Promise<void> => zb.signOut()

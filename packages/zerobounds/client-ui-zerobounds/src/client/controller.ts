@@ -38,6 +38,11 @@ export interface ControllerEnvironment {
   open(url: string): OpenedWindow | null
   /** Desktop opens links in the system browser and has no tabs to prepare. */
   readonly desktop: boolean
+  /**
+   * The page talks to a Host on another machine (remote access): the website's redirect to
+   * 127.0.0.1 would reach this browser's machine, not the Host, so sign-in uses a code.
+   */
+  readonly remoteHost?: boolean
   setTimeout(handler: () => void, ms: number): unknown
   clearTimeout(handle: unknown): void
 }
@@ -134,6 +139,7 @@ export class ZeroboundsController {
    * @returns the attempt, or null when the Host refused.
    */
   async signInWithBrowser(): Promise<ZeroboundsSignInView | null> {
+    if (this.env.remoteHost === true) return this.signInWithCode()
     const tab = this.env.desktop ? null : this.env.open('')
     this.pageBlocked.set(false)
     const view = await this.start('browser')
