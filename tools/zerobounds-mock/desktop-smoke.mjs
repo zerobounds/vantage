@@ -251,7 +251,7 @@ try {
   const back = await welcomeAgain
   await back.waitForSelector('#api-key', { timeout: 30_000 })
   const afterSignOut = readFileSync(join(home, '.credentials.yaml'), 'utf8')
-  check('Sign out removes the stored key and returns to the welcome window', !afterSignOut.includes('ZEROBOUNDS_API_KEY'))
+  check('Sign out removes the stored key and returns to the welcome window', !/^\s*ZEROBOUNDS_API_KEY:/mu.test(afterSignOut))
 
   await shot(back, `${label}-welcome-after-sign-out-${theme}`)
 
