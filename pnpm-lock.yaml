@@ -14000,6 +14000,9 @@ importers:
 
   packages/fs/tool-fs-search:
     dependencies:
+      '@deepseek-ai/dsh-sandbox':
+        specifier: workspace:*
+        version: link:../../sandbox/sandbox
       '@deepseek-ai/dsh-util-ripgrep':
         specifier: workspace:*
         version: link:../../util/ripgrep

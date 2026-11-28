@@ -4,8 +4,10 @@
  * text-storage mechanics — resolve, stat, read/stream, list, the atomic
  * write and the read-match-write edit critical section — are the local
  * implementation's, verbatim; this package adds only the per-call POLICY fence
- * on all five mutations. Reads pass through untouched: every mode permits
- * reading.
+ * on all five mutations. Reads pass through in every mode, except that no
+ * mode reads a credential file (the Harness home's credential store and
+ * `.env`, or any `.credentials.yaml`): the model-facing read tools would put
+ * the secret into the conversation.
  *
  * The fence is a policy check in TRUSTED code over a MODEL-CONTROLLED path,
  * NOT a kernel boundary — the operations are the seam's own (open, rename),
@@ -20,8 +22,11 @@
  * Per-call policy: `read-only` denies every mutation; `workspace-write` allows
  * a mutation only when the target canonicalizes under the policy's workspace
  * root, an explicit additional writable root, or a platform temp area from the
- * shared `writableRoots` policy; `danger-full-access` delegates unfenced. A
- * denial throws the structured `FS_SANDBOX_DENIED`.
+ * shared `writableRoots` policy and is not a protected workspace entry (git
+ * hooks and config, the root's `.env*`, `.dsh`, `.agents/skills`, instruction
+ * files); `danger-full-access` delegates unfenced. A denial throws the
+ * structured `FS_SANDBOX_DENIED`, which an approved escalation can lift for
+ * one call.
  *
  * @module @deepseek-ai/dsh-fs-sandbox
  */
@@ -29,9 +34,10 @@
 import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import type { Config as LocalConfig } from '@deepseek-ai/dsh-fs-local'
+import { realpathSync } from 'node:fs'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsDeleteOutcome, FsMoveOutcome, FsEditOutcome, FsEditRequest, FsTarget, FsVersion, FsWriteIntent, FsWriteOutcome } from '@deepseek-ai/dsh-fs'
-import { writableRoots } from '@deepseek-ai/dsh-sandbox'
+import { isCredentialPath, isProtectedWorkspacePath, workspaceWritableRoots, writableRoots } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { isPathUnder } from './containment.ts'
@@ -64,6 +70,44 @@ export class SandboxedFileSystem extends LocalFileSystem {
   /** The deployment default mode — the capability fact the tool layer reads to advertise escalation. */
   override get sandboxMode(): SandboxMode {
     return this.defaultMode
+  }
+
+  override async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
+    this.assertReadable(target)
+    return super.readText(target, signal)
+  }
+
+  override async streamText(target: FsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>> {
+    this.assertReadable(target)
+    return super.streamText(target, signal)
+  }
+
+  override async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
+    this.assertReadable(target)
+    return super.readBytes(target, signal, maxBytes)
+  }
+
+  override async readByteRange(target: FsTarget, range: { offset: number; length: number }, signal?: AbortSignal): Promise<Uint8Array> {
+    this.assertReadable(target)
+    return super.readByteRange(target, range, signal)
+  }
+
+  /**
+   * Refuse to read a credential file in any mode. The path is resolved again
+   * here, so a symlink swapped in after `resolve` is followed to what it names.
+   */
+  private assertReadable(target: FsTarget): void {
+    const path = this.processPath(target)
+    let physical = path
+    try {
+      physical = realpathSync.native(path)
+    } catch {
+      // A missing file reads as not found in the inherited read; its spelling is what to check.
+      physical = path
+    }
+    if (isCredentialPath(path) || isCredentialPath(physical)) {
+      throw new FsError(`cannot read "${target.displayPath}": it holds credentials, which are never read into a conversation`, 'FS_PERMISSION_DENIED')
+    }
   }
 
   /**
@@ -173,6 +217,13 @@ export class SandboxedFileSystem extends LocalFileSystem {
     }
     if (!contained) {
       throw new FsError(`cannot write "${target.displayPath}": file access denied under workspace-write mode`, 'FS_SANDBOX_DENIED')
+    }
+    // Hooks, git config, .env files, skills and instruction files change what runs or what the next session obeys.
+    if (isProtectedWorkspacePath(String(fresh.targetKey), workspaceWritableRoots(policy))) {
+      throw new FsError(
+        `cannot write "${target.displayPath}": it is protected under workspace-write mode (git hooks and config, .env files, skills, instruction files)`,
+        'FS_SANDBOX_DENIED',
+      )
     }
     return fresh
   }

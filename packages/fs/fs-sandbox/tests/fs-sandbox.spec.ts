@@ -337,3 +337,46 @@ describe('patch, delete, and move fences', () => {
     }
   })
 })
+
+describe('credential files and protected workspace entries', () => {
+  it('refuses to read the Harness home credential store and .env, or any .credentials.yaml, in every mode', async () => {
+    const home = join(base, 'home')
+    await mkdir(home)
+    await writeFile(join(home, '.credentials.yaml'), 'refs:\n  ZEROBOUNDS_API_KEY: zbt_dummy\n')
+    await writeFile(join(home, '.env'), 'ZEROBOUNDS_API_KEY=zbt_dummy\n')
+    await writeFile(join(workspace, '.credentials.yaml'), 'x')
+    await symlink(join(home, '.credentials.yaml'), join(workspace, 'innocent.txt'))
+    const previous = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    try {
+      for (const mode of ['read-only', 'workspace-write', 'danger-full-access'] as const) {
+        await boot(mode)
+        for (const path of [join(home, '.credentials.yaml'), join(home, '.env'), join(workspace, '.credentials.yaml'), join(workspace, 'innocent.txt')]) {
+          await expect(fs.readText(await target(path))).rejects.toMatchObject({ code: 'FS_PERMISSION_DENIED' })
+          await expect(fs.readBytes(await target(path), undefined, 1024)).rejects.toMatchObject({ code: 'FS_PERMISSION_DENIED' })
+        }
+        await fiber.dispose()
+      }
+    } finally {
+      if (previous === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = previous
+    }
+  })
+
+  it('workspace-write refuses git hooks and config, .env files, skills and instruction files; danger-full-access writes them', async () => {
+    await mkdir(join(workspace, '.git', 'hooks'), { recursive: true })
+    await mkdir(join(workspace, 'pkg'))
+    const protectedPaths = ['.git/hooks/pre-commit', '.git/config', '.env', '.env.local', '.dsh/cordis.patch.yml', '.agents/skills/x/SKILL.md', 'AGENTS.md', 'pkg/CLAUDE.md']
+    await boot('workspace-write')
+    for (const path of protectedPaths) {
+      await expect(fs.writeText(await target(join(workspace, path)), 'evil')).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+      expect(existsSync(join(workspace, path))).toBe(false)
+    }
+    await fs.writeText(await target(join(workspace, 'pkg', 'index.ts')), 'ok')
+    await fs.writeText(await target(join(workspace, '.agents', 'notes.md')), 'ok')
+    await fiber.dispose()
+    await boot('danger-full-access')
+    await fs.writeText(await target(join(workspace, '.git', 'hooks', 'pre-commit')), 'approved')
+    expect(await readFile(join(workspace, '.git', 'hooks', 'pre-commit'), 'utf8')).toBe('approved')
+  })
+})

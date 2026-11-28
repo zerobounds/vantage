@@ -11,7 +11,10 @@
  * @module @deepseek-ai/dsh-tool-fs-search/grep
  */
 
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { isCredentialPath } from '@deepseek-ai/dsh-sandbox'
 import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, SearchResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type { RetainedItems } from '@deepseek-ai/dsh-output-retention'
@@ -178,6 +181,16 @@ export function parseGrepMatches(stdout: string): GrepMatch[] {
   return matches
 }
 
+/** The symlink-resolved spelling of a matched path, or the path itself when it cannot be resolved. */
+function physicalPath(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    // A file removed since ripgrep read it is checked as spelled.
+    return path
+  }
+}
+
 /** `match` / `matches` for a count. */
 function matchNoun(count: number): string {
   return count === 1 ? 'match' : 'matches'
@@ -330,6 +343,8 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
 
       const all: GrepMatch[] = []
       for (const raw of parseGrepMatches(run.stdout)) {
+        // A credential file named explicitly, or met in the search, is searched by ripgrep but never shown.
+        if (isCredentialPath(physicalPath(resolve(run.workdir, raw.path)))) continue
         const match: GrepMatch = {
           path: toWorkdirRelative(raw.path, run.workdir),
           lineNumber: raw.lineNumber,
