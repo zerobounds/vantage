@@ -59,12 +59,15 @@ writeFileSync(join(home, 'profiles', 'desktop', 'cordis.patch.yml'), `${readFile
 
 let executablePath = executableArg
 let launchArgs = []
+/** The AppImage's unpacked copy (about 1 GB), removed at the end. */
+let unpackedAppImage
 if (executablePath === undefined) {
   executablePath = createRequire(join(ROOT, 'apps/desktop/package.json'))('electron')
   launchArgs = [join(ROOT, 'apps/desktop')]
 } else if (executablePath.endsWith('.AppImage')) {
   // FUSE is unavailable in the sandbox; unpack the AppImage once and run its AppRun.
   const unpacked = mkdtempSync(join(tmpdir(), 'zb-appimage-'))
+  unpackedAppImage = unpacked
   execFileSync(executablePath, ['--appimage-extract'], { cwd: unpacked, stdio: 'ignore' })
   executablePath = join(unpacked, 'squashfs-root', 'zerobounds-harness')
 }
@@ -244,6 +247,7 @@ try {
   await app.close().catch(() => {})
   writeFileSync(join(OUT, `${label}-app.log`), logs.join(''))
   rmSync(fakeHome, { recursive: true, force: true })
+  if (unpackedAppImage !== undefined) rmSync(unpackedAppImage, { recursive: true, force: true })
 }
 const failed = results.filter(ok => !ok).length
 console.log(`\n${results.length - failed}/${results.length} checks passed; screenshots in ${OUT}`)
