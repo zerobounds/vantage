@@ -219,6 +219,15 @@ interface RuntimeResources {
   readonly dsh: string
 }
 
+/**
+ * Whether windows offer Chromium's developer tools: always in a development launch, and in a packaged app only when
+ * `ZB_DESKTOP_DEVTOOLS=1` is set in the environment that starts it.
+ * @returns true when the developer tools may open.
+ */
+function developerToolsEnabled(): boolean {
+  return !app.isPackaged || process.env.ZB_DESKTOP_DEVTOOLS === '1'
+}
+
 function runtimeResources(): RuntimeResources {
   const development = !app.isPackaged
   const node = process.execPath
@@ -327,7 +336,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       sandbox: true,
       webSecurity: true,
       webviewTag: primary,
-      devTools: true,
+      devTools: developerToolsEnabled(),
       // Chromium's spellchecker downloads Hunspell dictionaries from Google's CDN; keep it off.
       spellcheck: false,
     },
@@ -1281,22 +1290,21 @@ async function main(): Promise<void> {
         quitWithoutConfirmation()
       } },
     ] : [],
-    { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu },
+    ...developerToolsEnabled() ? [{ role: 'toggleDevTools' as const, label: currentDesktopLocale().messages.toggleDevToolsMenu }] : [],
     { type: 'separator' },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
       : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },
   ]
-  const devToolsF12Shortcut: MenuItemConstructorOptions = { role: 'toggleDevTools', visible: false, accelerator: 'F12' }
-  const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = [
-    { role: 'toggleDevTools', visible: false },
-    devToolsF12Shortcut,
-  ]
+  const devToolsF12Shortcut: MenuItemConstructorOptions[] = developerToolsEnabled()
+    ? [{ role: 'toggleDevTools', visible: false, accelerator: 'F12' }] : []
+  const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = developerToolsEnabled()
+    ? [{ role: 'toggleDevTools', visible: false }, ...devToolsF12Shortcut] : []
   const refreshApplicationMenu = (): void => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'win32'
       ? windowsDevToolsShortcuts : [{
         label: darwin ? app.name : currentDesktopLocale().messages.application,
-        submenu: [...applicationItems(), devToolsF12Shortcut],
+        submenu: [...applicationItems(), ...devToolsF12Shortcut],
       }, ...platformMenus()]))
     tray?.relabel()
   }

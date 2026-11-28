@@ -497,6 +497,8 @@ beforeEach(() => {
   vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
   vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
   vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
+  // Most menu expectations describe the developer-tools build; the packaged default is tested on its own.
+  vi.stubEnv('ZB_DESKTOP_DEVTOOLS', '1')
   harness.analyticsEnabled = true
 })
 
@@ -868,6 +870,20 @@ describe('desktop main startup', () => {
       { role: 'toggleDevTools', label: nextLocale === 'en' ? en.toggleDevToolsMenu : zh.toggleDevToolsMenu },
     ])
     expect(harness.windows[0]!.options).toMatchObject({ webPreferences: { devTools: true } })
+  })
+
+  it.each(['darwin', 'win32', 'linux'] as const)('offers no developer tools in a packaged app on %s unless ZB_DESKTOP_DEVTOOLS=1', async (platform) => {
+    vi.stubGlobal('process', { ...process, platform })
+    vi.stubEnv('ZB_DESKTOP_DEVTOOLS', undefined)
+    harness.app.isPackaged = true
+    await readyForUpdate()
+    const templates = harness.menu.mock.calls.map(([template]) => template as MenuItemConstructorOptions[])
+    const items = templates.flatMap(template => template.flatMap(item => [
+      item, ...(item.submenu as MenuItemConstructorOptions[] | undefined) ?? [],
+    ]))
+    expect(items.length).toBeGreaterThan(0)
+    expect(items.filter(item => item.role === 'toggleDevTools')).toEqual([])
+    expect(harness.windows[0]!.options).toMatchObject({ webPreferences: { devTools: false } })
   })
 
   it.each([

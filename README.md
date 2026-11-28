@@ -92,6 +92,8 @@ On Linux the Host runs under the bundled standalone Node (the same version as El
 
 Development: `pnpm run dev:desktop` (build and launch) or `pnpm run start:desktop` (launch the last build).
 
+The packaged app has no developer tools (no menu item, no F12). Start it with `ZB_DESKTOP_DEVTOOLS=1` in the environment to turn them on for that run; development launches always have them.
+
 **Updates are off.** No feed is built in, the app never checks, and **Check for Updates…** says so. To turn them on later, package with `ZB_DESKTOP_UPDATE_URL=https://…/feed/` (a generic electron-updater feed, HTTPS only); the URL is sealed into the app, and `ZB_DESKTOP_UPDATE_URL` at launch overrides it.
 
 The Windows and macOS configurations are branded too (`org.zerobounds.harness`, Z icons), but they are not built or tested here.
