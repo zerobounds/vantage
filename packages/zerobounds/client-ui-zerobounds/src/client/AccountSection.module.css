@@ -156,6 +156,11 @@
     gap: 10px;
   }
 
+  /* Stacked, the text keeps the row's width so a long key name truncates instead of overflowing. */
+  .rowText {
+    align-self: stretch;
+  }
+
   .profile {
     flex-wrap: wrap;
   }
