@@ -10,3 +10,7 @@ trademarks of DeepSeek; this fork is not affiliated with or endorsed by
 DeepSeek, and it does not use DeepSeek's logos.
 
 Third-party dependencies and their licenses are listed in THIRD_PARTY_NOTICES.md.
+
+The Web UI and Desktop app bundle the Inter and JetBrains Mono typefaces
+(SIL Open Font License 1.1; Inter-OFL.txt and JetBrainsMono-OFL.txt in
+packages/client/ui-theme/src/styles), as chat.zerobounds.org uses them.

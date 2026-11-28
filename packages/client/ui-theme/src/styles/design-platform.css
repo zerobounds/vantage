@@ -313,8 +313,9 @@ body {
   --dsw-specific-sidebar-right-flash: var(--dsw-alias-brand-primary-new-colorprimary-new-color);
   --dsw-specific-input-major: var(--dsw-static-neutral-bluish-00);
   --dsw-specific-login-input: var(--dsw-static-neutral-bluish-50);
-  --dsw-menu-surface-fill: rgba(252, 253, 254, 0.7);
-  --dsw-alias-menu-group-header-fill: rgba(248, 249, 250, 0.94);
+  /* Zerobounds: neutral menu glass (no blue cast), as the site's white pop-overs. */
+  --dsw-menu-surface-fill: rgba(255, 255, 255, 0.86);
+  --dsw-alias-menu-group-header-fill: rgba(250, 250, 250, 0.94);
   --dsw-specific-menu: var(--dsw-menu-surface-fill);
   --dsw-specific-selector: var(--dsw-static-neutral-bluish-60);
   --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
@@ -464,8 +465,9 @@ body[data-ds-dark-theme] {
   --dsw-specific-sidebar-right-flash: var(--dsw-static-neutral-00);
   --dsw-specific-input-major: var(--dsw-static-neutral-bluish-850);
   --dsw-specific-login-input: var(--dsw-static-neutral-bluish-900);
-  --dsw-menu-surface-fill: rgba(48, 49, 54, 0.64);
-  --dsw-alias-menu-group-header-fill: rgba(48, 49, 54, 0.94);
+  /* Zerobounds: charcoal pop-overs (#232323), as on the site. */
+  --dsw-menu-surface-fill: rgba(35, 35, 35, 0.86);
+  --dsw-alias-menu-group-header-fill: rgba(35, 35, 35, 0.94);
   --dsw-specific-menu: var(--dsw-menu-surface-fill);
   --dsw-specific-selector: var(--dsw-static-neutral-bluish-800);
   --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-900);
@@ -477,11 +479,11 @@ body[data-ds-dark-theme] {
 /* Overlays without MenuSurface's opaque backing cannot blur page content over
  * native vibrancy reliably, so their fill stays nearly opaque on macOS. */
 html[data-platform='darwin'] body {
-  --dsw-specific-menu: rgba(248, 249, 250, 0.94);
+  --dsw-specific-menu: rgba(250, 250, 250, 0.94);
 }
 
 html[data-platform='darwin'] body[data-ds-dark-theme] {
-  --dsw-specific-menu: rgba(48, 49, 54, 0.94);
+  --dsw-specific-menu: rgba(35, 35, 35, 0.94);
 }
 
 /* macOS vibrancy sidebar: glass control fills (the collapsed rail drops the

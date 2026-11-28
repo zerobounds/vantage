@@ -1,0 +1,209 @@
+/*
+ * Zerobounds palette and type, the same as chat.zerobounds.org (app/globals.css):
+ * plain neutral surfaces (white and soft grey in light, charcoal in dark), no blue cast,
+ * and the violet accent (#5b47c7 / #a99bf5) kept for links, focus rings and active states.
+ * Loaded after design-platform.css, so these aliases win; components keep using the
+ * --dsw-alias-* names. Site token -> alias:
+ *   background -> bg-base, card -> bg-layer-1 / card, popover -> bg-layer-2 / menus,
+ *   surface-2 -> user bubble, sidebar -> sidebar fill, border -> border-l2,
+ *   foreground / soft / muted / muted-2 -> label-primary / -primary-dimmed / -secondary / -tertiary.
+ */
+:root {
+  --dsh-font-family-text-default: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --dsw-font-family-brand: 'Inter', var(--dsh-font-family-text-default);
+  --dsh-font-family-code-default: 'JetBrains Mono', 'SF Mono', 'Fira Code', Consolas,
+    'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei';
+}
+
+body {
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+
+  --zb-card-shadow-near: rgb(0 0 0 / 0.04);
+  --zb-card-shadow-far: rgb(0 0 0 / 0.07);
+
+  --dsw-alias-bg-base: #ffffff;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #ffffff;
+  --dsw-alias-bg-layer-3: #ffffff;
+  --dsw-alias-bg-document-preview: #f4f4f4;
+  --dsw-alias-label-document-preview: #575757;
+  --dsw-alias-bg-module-platform: #f7f7f7;
+  --dsw-alias-bg-multi-select: #f4f4f4;
+  --dsw-alias-bg-overlay: #ececec;
+  --dsw-alias-bg-mask-1: rgb(0 0 0 / 0.3);
+  --dsw-alias-bg-skeleton: rgb(0 0 0 / 0.05);
+
+  --dsw-alias-border-l1: rgb(0 0 0 / 0.05);
+  --dsw-alias-border-l2: rgb(0 0 0 / 0.09);
+  --dsw-alias-border-l2-darkmode-thin: rgb(0 0 0 / 0.09);
+  --dsw-alias-border-l3: rgb(0 0 0 / 0.12);
+  --dsw-alias-border-l4: rgb(0 0 0 / 0.15);
+  --dsw-alias-border-selected: #8f8f8f;
+
+  --dsw-alias-brand-primary: #1a1a1a;
+  --dsw-alias-brand-primary-invert: #1a1a1a;
+  --dsw-alias-brand-text: #1a1a1a;
+  --dsw-alias-button-contrast-fill: #575757;
+  --dsw-alias-button-elevated-fill: #ffffff;
+  --dsw-alias-button-floating-fill: #ffffff;
+  --dsw-alias-button-floating-hover: #f4f4f4;
+  --dsw-alias-button-ghost-active-border: #8f8f8f;
+  --dsw-alias-button-ghost-active-fill: #ededed;
+  --dsw-alias-button-ghost-active-hover: #e6e6e6;
+  --dsw-alias-button-primary-dimmed: #ededed;
+  --dsw-alias-button-primary-fill: #1a1a1a;
+  --dsw-alias-button-primary-hover: #333333;
+  --dsw-alias-card-fill: #f7f7f7;
+  --dsw-alias-card-fill-hover: #f0f0f0;
+
+  --dsw-alias-interactive-bg-active: rgb(0 0 0 / 0.08);
+  --dsw-alias-interactive-bg-hover-accent: rgb(0 0 0 / 0.1);
+  --dsw-alias-interactive-bg-hover-solid: #f4f4f4;
+  --dsw-alias-interactive-bg-hover: rgb(0 0 0 / 0.05);
+
+  --dsw-alias-label-primary: #1a1a1a;
+  --dsw-alias-label-primary-bluish: #1a1a1a;
+  --dsw-alias-label-primary-dimmed: #3d3d3d;
+  --dsw-alias-label-secondary: #575757;
+  --dsw-alias-label-tertiary: #686868;
+  --dsw-alias-label-caption: #767676;
+  --dsw-alias-label-dimmed: #d4d4d4;
+  --dsw-alias-label-primary-inverted: #ffffff;
+  --dsw-alias-label-primary-foreground: #ffffff;
+  --dsw-alias-menu-icon: #3d3d3d;
+  --dsw-alias-link: #5b47c7;
+
+  --dsw-alias-markdown-code-block: #f7f7f8;
+  --dsw-alias-markdown-code-block-banner: #f7f7f8;
+  --dsw-alias-markdown-inline-code: rgb(0 0 0 / 0.055);
+  --dsw-alias-markdown-citation: #f0f0f0;
+  --dsw-alias-markdown-tag: #f0f0f0;
+  --dsw-alias-markdown-placeholder: #f4f4f4;
+  --dsw-alias-markdown-code-segment-selected: #ffffff;
+  --dsw-alias-markdown-code-segment-unselected: #f0f0f0;
+
+  --dsw-alias-state-error-primary: #c62828;
+  --dsw-alias-state-error-secondary: #e57373;
+  --dsw-alias-state-warn-label: #b45309;
+
+  --dsw-alias-toast-bg: #262626;
+  --dsw-alias-tooltip-bg: #262626;
+  --dsw-alias-hovercard-bg: #262626;
+  --dsw-alias-hovercard-label-secondary: #d4d4d4;
+  --dsw-alias-hovercard-label-tertiary: #a0a0a0;
+
+  --dsw-specific-bubble: #f4f4f4;
+  --dsw-specific-bubble-highlight: #e8e8e8;
+  --dsw-specific-input-major: #ffffff;
+  --dsw-specific-login-input: #ffffff;
+  --dsw-specific-selector: #f4f4f4;
+  --dsw-specific-sidebar-fill: #f9f9f9;
+  /* Translucent, so the selected row reads on the sidebar, the settings panel and menus alike. */
+  --dsw-specific-sidebar-nav-item-active: rgb(0 0 0 / 0.06);
+  --dsw-specific-sidebar-nav-item-active-accent: rgb(0 0 0 / 0.06);
+  /* Tags such as "Experimental" stay neutral; the accent is for links, focus and active states. */
+  --dsw-alias-state-business-tertiary: #f0f0f0;
+  --dsw-specific-tip: #f4f4f4;
+  --dsw-specific-guide-hero: #ececec;
+
+  --dsw-alias-settings-card-fill: #ffffff;
+  --dsw-alias-settings-card-stroke: rgb(0 0 0 / 0.09);
+}
+
+body[data-ds-dark-theme] {
+  --zb-card-shadow-near: rgb(0 0 0 / 0.2);
+  --zb-card-shadow-far: rgb(0 0 0 / 0.3);
+
+  --dsw-alias-bg-base: #161616;
+  --dsw-alias-bg-layer-1: #1e1e1e;
+  --dsw-alias-bg-layer-2: #232323;
+  --dsw-alias-bg-layer-3: #2a2a2a;
+  --dsw-alias-bg-document-preview: #161616;
+  --dsw-alias-label-document-preview: #d4d4d4;
+  --dsw-alias-bg-module-platform: #262626;
+  --dsw-alias-bg-multi-select: #262626;
+  --dsw-alias-bg-overlay: #3a3a3a;
+  --dsw-alias-bg-mask-1: rgb(0 0 0 / 0.5);
+  --dsw-alias-bg-skeleton: rgb(255 255 255 / 0.07);
+
+  --dsw-alias-border-l1: rgb(255 255 255 / 0.06);
+  --dsw-alias-border-l2: rgb(255 255 255 / 0.1);
+  --dsw-alias-border-l2-darkmode-thin: rgb(255 255 255 / 0.07);
+  --dsw-alias-border-l3: rgb(255 255 255 / 0.14);
+  --dsw-alias-border-l4: rgb(255 255 255 / 0.18);
+  --dsw-alias-border-selected: #8a8a8a;
+
+  --dsw-alias-brand-primary: #ececec;
+  --dsw-alias-brand-primary-invert: #ececec;
+  --dsw-alias-brand-text: #ececec;
+  --dsw-alias-button-contrast-fill: #ececec;
+  --dsw-alias-button-elevated-fill: #2a2a2a;
+  --dsw-alias-button-floating-fill: #1e1e1e;
+  --dsw-alias-button-floating-hover: #262626;
+  --dsw-alias-button-ghost-active-border: #8a8a8a;
+  --dsw-alias-button-ghost-active-fill: #2e2e2e;
+  --dsw-alias-button-ghost-active-hover: #363636;
+  --dsw-alias-button-primary-dimmed: #2e2e2e;
+  --dsw-alias-button-primary-fill: #ececec;
+  --dsw-alias-button-primary-hover: #d6d6d6;
+  --dsw-alias-card-fill: #1e1e1e;
+  --dsw-alias-card-fill-hover: #252525;
+
+  --dsw-alias-interactive-bg-active: rgb(255 255 255 / 0.1);
+  --dsw-alias-interactive-bg-hover-accent: rgb(255 255 255 / 0.16);
+  --dsw-alias-interactive-bg-hover-solid: #262626;
+  --dsw-alias-interactive-bg-hover: rgb(255 255 255 / 0.07);
+
+  --dsw-alias-label-primary: #ececec;
+  --dsw-alias-label-primary-bluish: #ececec;
+  --dsw-alias-label-primary-dimmed: #d4d4d4;
+  --dsw-alias-label-secondary: #b8b8b8;
+  --dsw-alias-label-tertiary: #a0a0a0;
+  --dsw-alias-label-caption: #8a8a8a;
+  --dsw-alias-label-dimmed: #3a3a3a;
+  --dsw-alias-label-primary-inverted: #1a1a1a;
+  --dsw-alias-label-primary-foreground: #1a1a1a;
+  --dsw-alias-menu-icon: #d4d4d4;
+  --dsw-alias-link: #a99bf5;
+
+  --dsw-alias-markdown-code-block: #1c1c1c;
+  --dsw-alias-markdown-code-block-banner: #1c1c1c;
+  --dsw-alias-markdown-inline-code: rgb(255 255 255 / 0.08);
+  --dsw-alias-markdown-citation: #262626;
+  --dsw-alias-markdown-tag: #262626;
+  --dsw-alias-markdown-placeholder: #1e1e1e;
+  --dsw-alias-markdown-code-segment-selected: #2a2a2a;
+  --dsw-alias-markdown-code-segment-unselected: #1c1c1c;
+
+  --dsw-alias-state-error-primary: #f28b82;
+  --dsw-alias-state-error-secondary: #f28b82;
+  --dsw-alias-state-warn-label: #fcd34d;
+
+  --dsw-alias-toast-bg: #2e2e2e;
+  --dsw-alias-tooltip-bg: #2e2e2e;
+  --dsw-alias-hovercard-bg: #262626;
+  --dsw-alias-hovercard-label-secondary: #d4d4d4;
+  --dsw-alias-hovercard-label-tertiary: #a0a0a0;
+
+  --dsw-specific-bubble: #262626;
+  --dsw-specific-bubble-highlight: #303030;
+  --dsw-specific-input-major: #1e1e1e;
+  --dsw-specific-login-input: #1c1c1c;
+  --dsw-specific-selector: #262626;
+  --dsw-specific-sidebar-fill: #111111;
+  --dsw-specific-sidebar-nav-item-active: rgb(255 255 255 / 0.08);
+  --dsw-specific-sidebar-nav-item-active-accent: rgb(255 255 255 / 0.08);
+  --dsw-alias-state-business-tertiary: #2a2a2a;
+  --dsw-specific-tip: #262626;
+  --dsw-specific-guide-hero: #2a2a2a;
+
+  --dsw-alias-settings-card-fill: #1e1e1e;
+  --dsw-alias-settings-card-stroke: rgb(255 255 255 / 0.1);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--dsw-alias-link) 28%, transparent);
+}

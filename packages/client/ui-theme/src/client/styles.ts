@@ -8,6 +8,8 @@ import '../styles/onboarding.css'
 import '../styles/scrollbar.css'
 import '../styles/gradient-shadow-text.css'
 import '../styles/shiki.css'
+// Last: the Zerobounds palette and type over the platform tokens above.
+import '../styles/zerobounds.css'
 
 const HAIRLINE_WIDTH = '--dsh-hairline-width'
 

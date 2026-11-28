@@ -1,4 +1,4 @@
-/* Button sizes share the global control-radius scale. */
+/* Zerobounds buttons are pills, as on chat.zerobounds.org: ink primary, quiet ghost, hairline outline. */
 .button {
   box-sizing: border-box;
   display: inline-flex;
@@ -6,9 +6,11 @@
   justify-content: center;
   gap: 4px;
   border: none;
-  border-radius: var(--dsw-radius-md);
+  border-radius: 999px;
+  corner-shape: round;
   cursor: pointer;
   font-size: 14px;
+  font-weight: 500;
   line-height: 22px;
   color: var(--dsw-alias-label-primary);
   background: transparent;
@@ -17,7 +19,7 @@
 
 .button:disabled {
   cursor: not-allowed;
-  opacity: 0.4;
+  opacity: 0.5;
 }
 
 .md {
@@ -29,8 +31,9 @@
   height: 28px;
   font-size: 12px;
   line-height: 18px;
-  padding: 0 10px;
-  border-radius: var(--dsw-radius-sm);
+  padding: 0 12px;
+  border-radius: 999px;
+  corner-shape: round;
 }
 
 .primary {

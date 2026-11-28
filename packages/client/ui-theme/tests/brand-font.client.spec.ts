@@ -27,4 +27,18 @@ describe('offline brand font', () => {
     expect(manifest.files).toContain('lib/styles')
     expect(manifest.exports['./brand-font.css']).toBe('./lib/styles/brand-font.css')
   })
+
+  it('ships Inter and JetBrains Mono, the chat site\'s type, as local WOFF2 with their licenses', () => {
+    const css = readFileSync(new URL('../src/styles/brand-font.css', import.meta.url), 'utf8')
+    for (const family of ['Inter', 'JetBrains Mono']) expect(css).toContain(`font-family: '${family}'`)
+    const files = [...css.matchAll(/url\(\.\/((?:inter|jetbrains-mono)-[\w-]+\.woff2)\)/gu)].map(match => match[1]!)
+    expect(files).toHaveLength(6)
+    for (const file of files) expect(readFileSync(new URL(`../src/styles/${file}`, import.meta.url)).readUInt32BE(0)).toBe(0x774f4632)
+    for (const license of ['Inter-OFL.txt', 'JetBrainsMono-OFL.txt']) {
+      expect(readFileSync(new URL(`../src/styles/${license}`, import.meta.url), 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1')
+    }
+    const theme = readFileSync(new URL('../src/styles/zerobounds.css', import.meta.url), 'utf8')
+    expect(theme).toMatch(/--dsh-font-family-text-default: 'Inter'/u)
+    expect(theme).toMatch(/--dsh-font-family-code-default: 'JetBrains Mono'/u)
+  })
 })

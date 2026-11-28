@@ -5,7 +5,7 @@ export const en = {
   nav: 'Models',
   deepSeekAccount: 'DeepSeek Account',
   title: 'Models',
-  intro: 'Enter your API keys to use models from the following providers.',
+  intro: 'Harness uses Zerobounds models. To use another provider too, add it here with its API key.',
   edit: 'Edit',
   editProvider: 'Edit {provider}',
   remove: 'Delete',
