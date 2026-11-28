@@ -356,7 +356,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
     if (path === join('desktop-test-app', 'package.json')) {
       return Promise.resolve(JSON.stringify({ dshDesktopAppId: 'org.zerobounds.harness', dshMandatoryUpdatePolicy: harness.embeddedPolicy,
-        zbDesktopUpdateFeedUrl: harness.updateFeed }))
+        zbDesktopUpdateFeedUrl: harness.updateFeed, zbDesktopUpdatePublicKeys: ['AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='] }))
     }
     return encoding === undefined ? original.readFile(path) : original.readFile(path, encoding)
   }) }

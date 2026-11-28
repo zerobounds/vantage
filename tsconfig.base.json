@@ -97,6 +97,7 @@
       "@zerobounds/zb/profile-boot": ["./apps/cli/src/profile-boot.ts"],
       "@zerobounds/zb/lib/bin.js": ["./apps/cli/src/bin.ts"],
       "@zerobounds/zb/login": ["./apps/cli/src/login.ts"],
+      "@zerobounds/zb/update-feed": ["./apps/cli/src/update-feed.ts"],
       "@deepseek-ai/dsh-browser-use": ["./packages/browser-use/browser-use/src/index.ts"],
       "@deepseek-ai/dsh-browser-use/types": ["./packages/browser-use/browser-use/src/types.ts"],
       "@deepseek-ai/dsh-experimental-browser-use-runtime": ["./packages/experimental/browser-use-runtime/src/index.ts"],

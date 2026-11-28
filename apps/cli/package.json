@@ -186,6 +186,10 @@
       "types": "./lib/types/login.d.ts",
       "default": "./lib/login.js"
     },
+    "./update-feed": {
+      "types": "./lib/types/update-feed.d.ts",
+      "default": "./lib/update-feed.js"
+    },
     "./lib/*": "./lib/*",
     "./package.json": "./package.json"
   },

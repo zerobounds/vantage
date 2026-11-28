@@ -1,6 +1,7 @@
 /** User-authorized downloads and separate installation of one version-bound Desktop release. */
 
 import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app } from 'electron'
 import electronUpdater, { type AppUpdater, type ProgressInfo, type UpdateInfo, type UpdateCheckResult } from 'electron-updater'
@@ -11,6 +12,7 @@ import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-
 import type { DesktopUpdateChannel } from './update-channel.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
 import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
+import type { DesktopUpdateTarget, DesktopUpdateVerifier } from './update-verification.ts'
 
 const { autoUpdater } = electronUpdater
 
@@ -28,6 +30,8 @@ export class DesktopUpdateCoordinator {
   private checkOperation: Promise<DesktopUpdateState> | undefined
   private downloadOperation: Promise<DesktopUpdateState> | undefined
   private installOperation: Promise<DesktopUpdateState> | undefined
+  /** Signed target of the current check; a download installs only after its file matched it. */
+  private verified: { target: DesktopUpdateTarget; fileChecked: boolean } | undefined
 
   private readonly onProgress = (progress: ProgressInfo): void => {
     if (this.downloadGeneration !== this.generation || this.downloadOperation === undefined || this.downloaded) return
@@ -55,7 +59,8 @@ export class DesktopUpdateCoordinator {
    * @param currentVersion - Actual installed application version.
    * @param channel - Installed package channel; omitted test/local callers retain nightly.
    * @param discard - Clears settled library targets and platform resources before another channel is used.
-   * @param feedUrl - Generic electron-updater feed (Zerobounds: configured per build, empty by default).
+   * @param verifier - Signature gate (see update-verification.ts). Required with the real updater: it pins
+   *   each check to the signed feed's version and checks every downloaded file before installation.
    * @param downloadResult - Once per completed download attempt, including platform preparation failures.
    */
   constructor(
@@ -67,7 +72,7 @@ export class DesktopUpdateCoordinator {
     private readonly downloadResult?: (success: boolean, reason?: string) => void,
     private channel: DesktopUpdateChannel = 'nightly',
     private readonly discard: (updater: AppUpdater) => Promise<void> = discardDesktopUpdate,
-    feedUrl?: string,
+    private readonly verifier?: DesktopUpdateVerifier,
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
@@ -80,7 +85,6 @@ export class DesktopUpdateCoordinator {
     }
     this.updater.autoDownload = false
     this.updater.autoInstallOnAppQuit = false
-    if (feedUrl !== undefined) this.updater.setFeedURL({ provider: 'generic', url: feedUrl, channel })
     selectUpdateChannel(this.updater, channel)
     this.updater.on('download-progress', this.onProgress)
     this.updater.on('update-downloaded', this.onDownloaded)
@@ -186,9 +190,19 @@ export class DesktopUpdateCoordinator {
       if (version !== this.candidate) throw new Error('desktop update: download confirmation is stale')
       this.setState({ phase: 'downloading', version, percent: 0 })
       try {
-        await this.updater.downloadUpdate(this.cancellation)
+        const files = await this.updater.downloadUpdate(this.cancellation)
         if (generation !== this.generation || this.disposed) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
+        if (this.verifier !== undefined) {
+          const verified = this.verified
+          const file = files[0]
+          if (verified?.target.version !== version || file === undefined) throw new Error('desktop update: no signed target for this download')
+          try { await this.verifier.checkFile(file, verified.target) } catch (error) {
+            await rm(file, { force: true }).catch((removeError: unknown) => { console.error(removeError) })
+            throw error
+          }
+          verified.fileChecked = true
+        }
         this.downloadResult?.(true)
         return this.setState({ phase: 'ready', version })
       } catch (error) {
@@ -212,6 +226,9 @@ export class DesktopUpdateCoordinator {
     if (revision !== this.generation) return this.current
     if (this.configurationError !== undefined || this.switching > 0) throw new Error('desktop update: channel selection is not ready')
     if (!this.downloaded || this.downloadOperation !== undefined || version !== this.candidate) throw new Error('desktop update: confirmed target is not ready')
+    if (this.verifier !== undefined && (this.verified?.target.version !== version || !this.verified.fileChecked)) {
+      throw new Error('desktop update: the downloaded file has not passed signature verification')
+    }
     this.installOperation ??= Promise.resolve().then(async () => {
       this.setState({ phase: 'installing', version })
       try {
@@ -273,13 +290,36 @@ export class DesktopUpdateCoordinator {
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
+      if (this.verifier === undefined && this.updater === autoUpdater) {
+        throw new Error('desktop update: updates require signature verification')
+      }
+      let target: DesktopUpdateTarget | undefined
+      if (this.verifier !== undefined) {
+        this.verified = undefined
+        target = await this.verifier.select(this.currentVersion(), this.channel)
+        if (generation !== this.generation || this.disposed) return this.current
+        if (target === undefined) {
+          this.release = { kind: 'none' }
+          return this.setState({ phase: 'idle' })
+        }
+        this.updater.setFeedURL({ provider: 'generic', url: target.feedUrl, channel: target.feedChannel, useMultipleRangeRequest: false })
+        // The channel setter enables downgrades; only a signed rollback target may be older.
+        this.updater.channel = target.feedChannel
+        this.updater.allowDowngrade = target.rollback
+        this.updater.allowPrerelease = true
+      }
       const result = await this.updater.checkForUpdates()
       if (generation !== this.generation || this.disposed) return this.current
       if (result === null) throw new Error('desktop update: no check result was returned')
       this.cancellation = result.cancellationToken
       const version = result.updateInfo.version
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
-      this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
+      if (target !== undefined && result.isUpdateAvailable) {
+        this.verifier?.checkInfo(result.updateInfo, target)
+        this.verified = { target, fileChecked: false }
+      }
+      const offered = target === undefined ? gt(version, this.currentVersion()) : (target.rollback || gt(version, this.currentVersion()))
+      this.release = result.isUpdateAvailable && offered
         ? { kind: 'checked', version } : { kind: 'none' }
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
     } catch (error) {

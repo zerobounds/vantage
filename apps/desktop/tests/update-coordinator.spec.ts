@@ -6,6 +6,7 @@ import { parseDesktopRelease } from '../src/release.ts'
 import type { DesktopUpdateState } from '../src/ipc.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { zh } from '../src/locale.ts'
+import type { DesktopUpdateTarget, DesktopUpdateVerifier } from '../src/update-verification.ts'
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
 vi.mock('electron-updater', () => ({
@@ -47,7 +48,8 @@ describe('desktop release metadata', () => {
 const coordinators: InstanceType<typeof DesktopUpdateCoordinator>[] = []
 afterEach(() => { for (const item of coordinators.splice(0)) item.dispose() })
 
-function fixture(channel: 'nightly' | 'stable' = 'nightly', version = '1.1.0-alpha.1', discard?: (updater: AppUpdater) => Promise<void>) {
+function fixture(channel: 'nightly' | 'stable' = 'nightly', version = '1.1.0-alpha.1', discard?: (updater: AppUpdater) => Promise<void>,
+  verifier?: DesktopUpdateVerifier) {
   const events = new EventEmitter()
   const checkForUpdates = vi.fn(async () => ({
     isUpdateAvailable: true,
@@ -63,14 +65,57 @@ function fixture(channel: 'nightly' | 'stable' = 'nightly', version = '1.1.0-alp
   const beforeRestart = vi.fn(async () => true)
   const downloadResult = vi.fn()
   const states: DesktopUpdateState[] = []
-  const updater = Object.assign(events, { checkForUpdates, downloadUpdate, quitAndInstall }) as unknown as AppUpdater
+  const setFeedURL = vi.fn()
+  const updater = Object.assign(events, { checkForUpdates, downloadUpdate, quitAndInstall, setFeedURL }) as unknown as AppUpdater
   const coordinator = new DesktopUpdateCoordinator(
     (state) => { states.push(state); return state },
-    beforeRestart, updater, () => true, () => version, downloadResult, channel, discard,
+    beforeRestart, updater, () => true, () => version, downloadResult, channel, discard, verifier,
   )
   coordinators.push(coordinator)
-  return { coordinator, updater, events, states, checkForUpdates, downloadUpdate, quitAndInstall, beforeRestart, downloadResult }
+  return { coordinator, updater, events, states, checkForUpdates, downloadUpdate, quitAndInstall, beforeRestart, downloadResult,
+    setFeedURL }
 }
+
+function gate(target: DesktopUpdateTarget | undefined, file: 'good' | 'bad' = 'good') {
+  return {
+    select: vi.fn(async () => target),
+    checkInfo: vi.fn(),
+    checkFile: vi.fn(async () => { if (file === 'bad') throw new Error('desktop update: the downloaded file does not match the signed feed') }),
+  } satisfies DesktopUpdateVerifier
+}
+
+const SIGNED_TARGET = { version: '1.1.0-rc.2', feedUrl: 'https://updates.example/desktop/v/1.1.0-rc.2/', feedChannel: 'beta', rollback: false,
+  selection: { release: { version: '1.1.0-rc.2', rollout: 100, rollback: false, published_at: '', notes_url: '', artifacts: [] },
+    artifact: { id: 'desktop-linux-x64', kind: 'desktop', os: 'linux', arch: 'x64', format: 'AppImage', name: 'x-1.1.0-rc.2.AppImage', size: 1,
+      sha256: '0'.repeat(64), sha512: `${'A'.repeat(86)}==` }, rollback: false } } satisfies DesktopUpdateTarget
+
+describe('desktop update signature gate', () => {
+  it('pins the check to the signed version and installs only a file that passed verification', async () => {
+    const verifier = gate(SIGNED_TARGET)
+    const f = fixture('nightly', '1.1.0-alpha.1', undefined, verifier)
+    expect(await f.coordinator.check()).toMatchObject({ phase: 'available', version: '1.1.0-rc.2' })
+    expect(f.setFeedURL).toHaveBeenCalledWith({ provider: 'generic', url: SIGNED_TARGET.feedUrl, channel: 'beta', useMultipleRangeRequest: false })
+    expect(verifier.checkInfo).toHaveBeenCalledOnce()
+    expect(await f.coordinator.download('1.1.0-rc.2')).toMatchObject({ phase: 'ready' })
+    expect(verifier.checkFile).toHaveBeenCalledWith('verified-package', SIGNED_TARGET)
+    await f.coordinator.install('1.1.0-rc.2')
+    expect(f.quitAndInstall).toHaveBeenCalledOnce()
+  })
+
+  it('never installs a download whose file failed verification', async () => {
+    const f = fixture('nightly', '1.1.0-alpha.1', undefined, gate(SIGNED_TARGET, 'bad'))
+    await f.coordinator.check()
+    expect(await f.coordinator.download('1.1.0-rc.2')).toMatchObject({ phase: 'error', failedOperation: 'download' })
+    await expect(f.coordinator.install('1.1.0-rc.2')).rejects.toThrow()
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('reports up to date without asking electron-updater when the signed feed offers nothing', async () => {
+    const f = fixture('nightly', '1.1.0-alpha.1', undefined, gate(undefined))
+    expect(await f.coordinator.check()).toEqual({ phase: 'idle' })
+    expect(f.checkForUpdates).not.toHaveBeenCalled()
+  })
+})
 
 describe('desktop update coordinator', () => {
   it.each(['stop-failed', 'fullscreen-timeout'] as const)('keeps safe %s diagnostics separate and clears them on an explicit retry', async (kind) => {

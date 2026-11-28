@@ -16,6 +16,13 @@ export interface DesktopElectronBuilderConfig {
   ]
   readonly extraMetadata: { readonly dshDesktopAppId: string }
   readonly asarUnpack: readonly string[]
+  readonly electronFuses: {
+    readonly runAsNode: boolean
+    readonly enableNodeOptionsEnvironmentVariable: boolean
+    readonly enableNodeCliInspectArguments: boolean
+    readonly grantFileProtocolExtraPrivileges: boolean
+    readonly onlyLoadAppFromAsar: boolean
+  }
   readonly extraResources: readonly [
     { readonly from: string, readonly to: 'runtime' },
     { readonly from: string, readonly to: 'icon.png' },

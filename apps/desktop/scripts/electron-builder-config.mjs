@@ -51,6 +51,37 @@ export function resolveZeroboundsUpdateFeed(env) {
 }
 
 /**
+ * Resolve the Ed25519 public keys sealed next to the update feed. A feed without keys is refused:
+ * the app never enables updates it cannot verify.
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @param {string | undefined} feed - Resolved feed, if any.
+ * @returns {string[]} base64 raw 32-byte keys.
+ */
+export function resolveZeroboundsUpdateKeys(env, feed) {
+  const keys = (env.ZB_UPDATE_PUBLIC_KEYS ?? '').split(/[\s,]+/u).filter(key => key !== '')
+  for (const key of keys) {
+    if (Buffer.from(key, 'base64').length !== 32 || Buffer.from(key, 'base64').toString('base64') !== key) {
+      throw new Error('desktop package: ZB_UPDATE_PUBLIC_KEYS must be comma-separated base64 Ed25519 public keys')
+    }
+  }
+  if (feed !== undefined && keys.length === 0) {
+    throw new Error('desktop package: ZB_DESKTOP_UPDATE_URL needs ZB_UPDATE_PUBLIC_KEYS (the release signing public key)')
+  }
+  return feed === undefined ? [] : keys
+}
+
+/**
+ * Product slug the update service's signed feeds name (`ZB_UPDATE_PRODUCT`, default vantage).
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @returns {string} the slug.
+ */
+export function resolveZeroboundsUpdateProduct(env) {
+  const value = env.ZB_UPDATE_PRODUCT?.trim() || 'vantage'
+  if (!/^[a-z][a-z0-9-]{0,39}$/u.test(value)) throw new Error('desktop package: ZB_UPDATE_PRODUCT must be lowercase letters, digits and dashes')
+  return value
+}
+
+/**
  * Create electron-builder configuration from one release environment.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
  * @param {NodeJS.Platform} hostPlatform - Build-host platform used when no explicit target is present.
@@ -119,6 +150,7 @@ export function createElectronBuilderConfig(
   // Automatic updates are off unless ZB_DESKTOP_UPDATE_URL names a generic electron-updater feed.
   // The feed is sealed into the manifest; an empty value (the default) keeps updates off.
   const updateFeed = resolveZeroboundsUpdateFeed(env)
+  const updateKeys = resolveZeroboundsUpdateKeys(env, updateFeed)
   const update = updateFeed === undefined ? undefined : { publicUrl: updateFeed, channel: resolveDesktopUpdateChannel(env) }
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
@@ -140,6 +172,8 @@ export function createElectronBuilderConfig(
       dshDesktopAppId: appId,
       dshDesktopUpdateChannel: resolveDesktopUpdateChannel(env),
       zbDesktopUpdateFeedUrl: update?.publicUrl ?? '',
+      zbDesktopUpdatePublicKeys: updateKeys,
+      zbUpdateProduct: resolveZeroboundsUpdateProduct(env),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
@@ -152,7 +186,15 @@ export function createElectronBuilderConfig(
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
-    electronFuses: { runAsNode: true },
+    // RunAsNode stays on: the Host and the `zb` command run Electron as Node. Everything else that lets the
+    // environment or the command line change what the app runs is off.
+    electronFuses: {
+      runAsNode: true,
+      enableNodeOptionsEnvironmentVariable: false,
+      enableNodeCliInspectArguments: false,
+      grantFileProtocolExtraPrivileges: false,
+      onlyLoadAppFromAsar: true,
+    },
     beforeBuild: async () => {
       if (resolvedPlatform !== 'win32') return true
       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',

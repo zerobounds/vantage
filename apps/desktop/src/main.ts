@@ -20,6 +20,7 @@ import {
   powerMonitor,
   nativeImage,
   nativeTheme,
+  net,
   protocol,
   session,
   shell,
@@ -52,7 +53,8 @@ import { openWelcomeWindow } from './welcome-window.ts'
 import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
 import { ZEROBOUNDS_DEFAULT_BASE_URL } from './zerobounds-account.ts'
-import { resolveDesktopUpdateFeed } from './update-feed.ts'
+import { desktopUpdateProduct, resolveDesktopUpdateSource } from './update-feed.ts'
+import { createDesktopUpdateVerifier } from './update-verification.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
@@ -738,9 +740,19 @@ async function main(): Promise<void> {
     packagedChannel, changing: false,
     ...(initialChannel.kind === 'error' ? { error: configurationFailure(initialChannel.error) } : {}) }
   const updateChannel = initialChannel.kind === 'ready' ? initialChannel.channel : packagedChannel
-  // Updates are off unless a feed is configured (see update-feed.ts); then they use a generic feed.
-  const updateFeed = app.isPackaged ? resolveDesktopUpdateFeed(manifest, process.env) : undefined
-  const updatesEnabled = updateFeed !== undefined
+  // Updates are off unless this build sealed an update service and its public keys (see update-feed.ts).
+  // A packaged build ignores the environment; every check, download and install passes the signature gate.
+  let updateSource: ReturnType<typeof resolveDesktopUpdateSource>
+  try { updateSource = resolveDesktopUpdateSource(manifest, process.env, app.isPackaged) } catch (error) {
+    console.error(error)
+    updateSource = undefined
+  }
+  const updateVerifier = updateSource === undefined ? undefined : createDesktopUpdateVerifier({
+    baseUrl: updateSource.url, publicKeys: updateSource.publicKeys,
+    product: desktopUpdateProduct(manifest), stateDirectory: app.getPath('userData'),
+    fetch: (url, init) => net.fetch(url, { headers: init.headers, signal: init.signal, bypassCustomProtocolHandlers: true }),
+  })
+  const updatesEnabled = updateVerifier !== undefined
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
     async () => {
@@ -800,7 +812,7 @@ async function main(): Promise<void> {
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
     updateChannel,
     undefined,
-    updateFeed,
+    updateVerifier,
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
