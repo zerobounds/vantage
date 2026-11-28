@@ -1,6 +1,6 @@
 Zerobounds Harness
 Zerobounds Harness
-Sign in timed out
-Sign in again
-Add API Key
-Sign in again to continue
+The sign-in timed out
+Try again
+Add an API key
+Try again to continue.

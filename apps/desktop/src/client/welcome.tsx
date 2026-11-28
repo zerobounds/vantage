@@ -12,6 +12,10 @@ declare global {
   }
 }
 
+// Linux has no window material behind the page: welcome.css paints the site's own page color there.
+const agent = navigator.userAgent
+document.documentElement.dataset.platform = /Macintosh|Mac OS X/u.test(agent) ? 'darwin' : /Windows/u.test(agent) ? 'win32' : 'linux'
+
 const container = document.getElementById('root')
 if (container === null) throw new Error('desktop welcome: missing React root')
 const root = createRoot(container)

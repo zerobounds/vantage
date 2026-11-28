@@ -1,7 +1,7 @@
 Zerobounds Harness
 Zerobounds Harness
-没有自动打开浏览器？
+请在浏览器中继续
 复制登录链接
 正在完成登录… [disabled]
 取消
-复制登录链接，用浏览器手动打开完成登录
+在打开的 Zerobounds 页面上批准登录。如果没有打开页面，请复制链接自行打开。

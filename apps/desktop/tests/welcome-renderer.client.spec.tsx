@@ -52,7 +52,9 @@ describe('desktop welcome presentation', () => {
     const view = mount(language)
     expect(view.document.documentElement.lang).toBe(language)
     expect(view.document.querySelector('.brand')!.getAttribute('aria-label')).toBe(view.api.messages.welcomeBrand)
-    expect(view.document.querySelector('.brand-mark path')).not.toBeNull()
+    // The site's wordmark: the drawn Z mark in solid ink (currentColor), then "erobounds".
+    expect(view.document.querySelector('.brand svg path')).not.toBeNull()
+    expect(view.document.querySelector('.brand svg')!.getAttribute('style')).toContain('fill: currentcolor')
     await expect(view.copy()).toMatchFileSnapshot(`./expected/welcome/${language}.expected.txt`)
     fireEvent.click(view.button('#api-key'))
     expect(view.document.activeElement).toBe(view.input)

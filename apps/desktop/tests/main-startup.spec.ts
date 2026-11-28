@@ -1033,7 +1033,7 @@ describe('desktop main startup', () => {
       expect(testAuth.login).toHaveBeenCalledOnce()
       const messages = harness.dialog.showMessageBox.mock.calls.map(call => (call.at(-1) as { message: string }).message)
       expect(messages.filter(message => message === en.policyLoginRequired)).toHaveLength(1)
-      expect(messages).toContain('You’re up to date!')
+      expect(messages).toContain('You’re up to date')
     } finally {
       explanation.resolve({ response: 1 })
       login.resolve('cancelled')
@@ -2184,7 +2184,7 @@ describe('desktop main startup', () => {
     await prompt
     expect(signal.aborted).toBe(true)
     expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
-      message: 'You’re up to date!', detail: 'Current version: 1.0.0',
+      message: 'You’re up to date', detail: 'You’re on version 1.0.0.',
     }))
   })
 

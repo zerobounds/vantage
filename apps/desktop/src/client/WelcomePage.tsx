@@ -3,12 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/src/Toast.tsx'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/StateDot.tsx'
+import { BrandWordmark } from '@deepseek-ai/dsh-client-ui-primitives/src/BrandWordmark.tsx'
 import type { WelcomeApi, ZeroboundsAccountView as AccountView } from '../welcome-api.ts'
 
 type Page = 'entry' | 'key' | 'account'
-
-/** The Zerobounds Z mark (the same geometry as `FISH_LOGO_PATH` in the client primitives). */
-const Z_MARK_PATH = 'M0 0H720L478.534 241.466A85.5 58.5 0 0 0 483.601 312.103C509.228 333 545.632 333 590 333H720V468H0L306 162H0Z'
 
 /**
  * Render the standalone welcome flow using shell-owned operations and localized copy.
@@ -75,6 +73,8 @@ export function Welcome({ api }: { api: WelcomeApi }) {
     if (page === 'entry' && visiblePage.current !== 'entry') void api.analytics?.('auth_page_view', {})
     visiblePage.current = page
     if (page === 'key') input.current?.focus()
+    // The sign-in status replaces the choices: move focus to its heading so the change is announced.
+    else if (page === 'account') document.getElementById('auth-status')?.focus()
     else if (page === 'entry' && focusEntry.current) {
       focusEntry.current = false
       keyButton.current?.focus()
@@ -171,18 +171,18 @@ export function Welcome({ api }: { api: WelcomeApi }) {
   const deviceCode = waiting ? attempt?.userCode : undefined
   const failed = phase === 'expired' || phase === 'failed'
   const title = phase === 'initializing' ? m.welcomeAuthStarting
-    : waiting ? m.welcomeAuthWaiting : phase === 'expired' ? m.welcomeAuthExpired
-      : phase === 'failed' ? m.welcomeAuthFailed : m.welcomeAuthExchanging
+    : deviceCode !== undefined ? m.welcomeAuthDeviceTitle
+      : waiting ? m.welcomeAuthWaiting : phase === 'expired' ? m.welcomeAuthExpired
+        : phase === 'failed' ? m.welcomeAuthFailed : m.welcomeAuthExchanging
   const heading = page === 'entry' ? 'welcome-heading' : page === 'key' ? 'key-title' : 'auth-status'
 
   return <>
     {expiryNotice && <Toast text={m.welcomeSessionExpired} onDone={() => { setExpiryNotice(false) }} />}
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby={heading}>
+      {/* The site's wordmark in solid ink (near-white in dark), as on chat.zerobounds.org's sign-in page. */}
       <div className="brand" role="img" aria-label={m.welcomeBrand}>
-        <svg className="brand-mark" viewBox="0 0 720 468" aria-hidden="true"><path d={Z_MARK_PATH} /></svg>
-        <span className="brand-name" aria-hidden="true">Zerobounds</span>
-        <span className="brand-product" aria-hidden="true">Harness</span>
+        <span aria-hidden="true"><BrandWordmark size={26} /></span>
       </div>
       <div id="tagline" className="tagline" hidden={page !== 'entry'}>
         <h1 id="welcome-heading"><span>{m.welcomeTaglineBefore}</span><em>{m.welcomeTaglineBrand}</em><span>{m.welcomeTaglineAfter}</span></h1>
@@ -200,10 +200,10 @@ export function Welcome({ api }: { api: WelcomeApi }) {
       </form>
       <section id="auth-page" className={`key-heading ${waiting ? 'auth-waiting' : phase === 'expired' ? 'auth-expired' : ''}`}
         hidden={page !== 'account'} aria-live="polite">
-        <h1 id="auth-status">{title}</h1>
+        <h1 id="auth-status" tabIndex={-1}>{title}</h1>
         <p id="auth-description" hidden={(!waiting && phase !== 'expired') || deviceCode !== undefined}>{waiting ? m.welcomeAuthWaitingDescription : m.welcomeAuthExpiredDescription}</p>
         {deviceCode !== undefined && <>
-          <p id="auth-device-description">{m.welcomeAuthDeviceCode.replace('{uri}', attempt?.verificationUri ?? '')}</p>
+          <p id="auth-device-description">{m.welcomeAuthDeviceCode.replace('{uri}', (attempt?.verificationUri ?? '').replace(/^https?:\/\//u, ''))}</p>
           <p id="auth-device-code" className="device-code" aria-label={deviceCode}>{deviceCode}</p>
         </>}
         <button id="auth-copy" className="copy-link" type="button" hidden={!waiting} disabled={!waiting || (copyState === 'busy' || copyState === 'copied')} onClick={() => { void copyLink() }}>

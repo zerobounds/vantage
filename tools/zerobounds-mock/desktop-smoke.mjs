@@ -149,21 +149,34 @@ try {
   check('a chat turn streams a reply from the mock', replied)
   const pill = main.locator('[data-composer-stat="zerobounds-usage"]')
   const pillText = await pill.innerText({ timeout: 30_000 }).catch(() => '')
-  check('usage pill shows session and weekly usage', /^zb · 5h [\d.]+% \(.+\) · week [\d.]+% \(.+\)/u.test(pillText), pillText)
-  const account = main.locator('[data-zerobounds-account="wide"]')
-  const accountText = await account.innerText({ timeout: 30_000 }).catch(() => '')
-  check('account spot shows the signed-in user from /me', /Mock User/u.test(accountText) && /Sign out/u.test(accountText), accountText.replace(/\s+/gu, ' '))
+  check('usage pill shows what is left of the 5-hour and weekly limits', /^5h \d+% left · week \d+% left/u.test(pillText), pillText)
+  const launcher = main.locator('[data-zerobounds-launcher]')
+  await main.waitForFunction(() => document.querySelector('[data-zerobounds-launcher]')?.textContent?.includes('Mock User'), null, { timeout: 30_000 }).catch(() => {})
+  const accountText = await launcher.innerText({ timeout: 30_000 }).catch(() => '')
+  check('sidebar launcher shows the signed-in user from /me', /Mock User/u.test(accountText) && /mock\.user@example\.com/u.test(accountText), accountText.replace(/\s+/gu, ' '))
   const rendererText = await main.evaluate(() => document.documentElement.outerHTML)
   check('the API key never reaches the renderer', storedKey !== undefined && !rendererText.includes(storedKey))
   await main.waitForTimeout(500)
   await shot(main, `${label}-workspace-${theme}`)
+
+  // Settings > Account: profile, limits, the key and Sign out, opened from the launcher.
+  await launcher.click()
+  await main.getByRole('menuitem', { name: 'Account' }).click({ timeout: 10_000 }).catch(() => {})
+  const accountPage = main.locator('[data-zerobounds-account-page="signed-in"]')
+  const pageText = await accountPage.innerText({ timeout: 20_000 }).catch(() => '')
+  check('Account page shows the profile, usage and this computer\'s key', /Mock User/u.test(pageText) && /5-hour/u.test(pageText) && /Harness on /u.test(pageText) && /Banked resets/u.test(pageText), pageText.replace(/\s+/gu, ' ').slice(0, 160))
+  await main.waitForTimeout(400)
+  await shot(main, `${label}-account-${theme}`)
+  await main.keyboard.press('Escape')
 
   // Visit the Plugins and Settings pages: neither may reach a registry or market on its own.
   await main.getByRole('button', { name: 'Plugins', exact: true }).click({ timeout: 10_000 }).catch(() => {})
   await main.waitForTimeout(4000)
   await shot(main, `${label}-plugins-${theme}`)
   await main.keyboard.press('Escape')
-  await main.getByRole('button', { name: 'Settings', exact: true }).click({ timeout: 10_000 }).catch(() => {})
+  await launcher.click()
+  await main.getByRole('menuitem', { name: 'Settings' }).click({ timeout: 10_000 }).catch(() => {})
+  await main.getByRole('button', { name: 'General', exact: true }).click({ timeout: 10_000 }).catch(() => {})
   await main.waitForTimeout(2000)
   await shot(main, `${label}-settings-${theme}`)
   await main.keyboard.press('Escape')
@@ -194,13 +207,16 @@ try {
 
   // Sign out in the Web UI: the key leaves the credential store and the desktop returns to Welcome.
   const welcomeAgain = app.waitForEvent('window', { predicate: w => w.url().includes('welcome.html'), timeout: 60_000 })
-  await account.getByRole('button', { name: 'Sign out' }).click()
+  await launcher.click()
+  await main.getByRole('menuitem', { name: 'Sign out' }).click()
   const back = await welcomeAgain
   await back.waitForSelector('#api-key', { timeout: 30_000 })
   const afterSignOut = readFileSync(join(home, '.credentials.yaml'), 'utf8')
   check('Sign out removes the stored key and returns to the welcome window', !afterSignOut.includes('ZEROBOUNDS_API_KEY'))
 
-  // A pasted key: the mock answers /me with 403 sign_in_required, so no account spot appears.
+  await shot(back, `${label}-welcome-after-sign-out-${theme}`)
+
+  // A pasted key: the mock answers /me with 403 sign_in_required, so there is no profile, only usage.
   await back.locator('#api-key').click()
   await back.locator('#key-input').fill(process.env.ZB_MOCK_KEY ?? 'zbt_mock_key')
   await back.locator('#save-key').click()
@@ -208,9 +224,17 @@ try {
   await main.getByText('Say hello', { exact: true }).first().click({ timeout: 10_000 }).catch(() => {})
   await main.locator('[data-composer-stat="zerobounds-usage"]').waitFor({ timeout: 60_000 })
   await main.waitForTimeout(3000)
-  const spots = await main.locator('[data-zerobounds-account]').count()
+  await main.waitForFunction(() => /API key/u.test(document.querySelector('[data-zerobounds-launcher]')?.textContent ?? ''), null, { timeout: 30_000 }).catch(() => {})
+  const pastedLauncher = await launcher.innerText().catch(() => '')
   const meCalls = (await (await fetch(`${mockRoot}/__mock/requests`)).json()).requests.filter(r => r.path === '/api/v1/me').length
-  check('a pasted key shows no account spot (/me answers 403)', spots === 0 && meCalls > 0, `spots=${spots}, /me calls=${meCalls}`)
+  check('a pasted key shows no profile (/me answers 403)', !/Mock User/u.test(pastedLauncher) && /API key/u.test(pastedLauncher) && meCalls > 0, `launcher=${pastedLauncher.replace(/\s+/gu, ' ')}, /me calls=${meCalls}`)
+  await launcher.click()
+  await main.getByRole('menuitem', { name: 'Account' }).click({ timeout: 10_000 }).catch(() => {})
+  const pastedPage = await main.locator('[data-zerobounds-account-page="api-key"]').innerText({ timeout: 20_000 }).catch(() => '')
+  check('the Account page says how to see the profile and still shows usage', /Signed in with an API key\. Sign in with Zerobounds to see your profile\./u.test(pastedPage) && /Weekly/u.test(pastedPage))
+  await main.waitForTimeout(400)
+  await shot(main, `${label}-account-pasted-key-${theme}`)
+  await main.keyboard.press('Escape')
   await shot(main, `${label}-workspace-pasted-key-${theme}`)
 } catch (error) {
   check('smoke completed without errors', false, error instanceof Error ? error.message : String(error))

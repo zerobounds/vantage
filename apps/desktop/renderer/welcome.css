@@ -1,41 +1,47 @@
 @import url('./assets/window-material.css');
 
-/* Figma 2121:39336 / 2138:44626, Platform modes. Native material supplies the blur. */
+/* The welcome window follows chat.zerobounds.org's sign-in page (app/signin/auth-shell.tsx):
+   the wordmark in solid ink, a 28px semibold heading, one muted line, 44px pill buttons (ink
+   primary, quiet secondary), Inter throughout. Native material supplies the blur on macOS and
+   Windows; Linux gets the site's page color. */
 body {
   color-scheme: light dark;
-  --dsw-alias-label-primary: #0f1115;
-  --dsw-alias-label-secondary: #61666b;
-  --dsw-alias-label-tertiary: #81858c;
-  --dsw-alias-label-primary-inverted: #fff;
+  --dsw-alias-label-primary: #1a1a1a;
+  --dsw-alias-label-secondary: #575757;
+  --dsw-alias-label-tertiary: #686868;
+  --dsw-alias-label-primary-inverted: #ffffff;
   --dsw-alias-brand-primary: var(--dsw-alias-label-primary);
-  --dsw-alias-button-primary-hover: #43454a;
-  --dsw-alias-button-elevated-fill: #fff;
-  --dsw-alias-button-floating-hover: #f1f3f5;
-  --dsw-alias-border-l2: #0000001a;
-  --dsw-alias-border-l4: #00000029;
-  --dsw-alias-label-caption: #adb2b8;
+  --dsw-alias-button-primary-hover: #333333;
+  --dsw-alias-button-floating-hover: rgb(0 0 0 / 0.06);
+  --dsw-alias-border-l2: rgb(0 0 0 / 0.09);
+  --dsw-alias-border-l4: rgb(0 0 0 / 0.15);
+  --dsw-alias-label-caption: #767676;
   --zb-accent: #5b47c7;
+  --zb-page: #ffffff;
+  --zb-wash: rgb(0 0 0 / 0.06);
+  --zb-danger: #c62828;
   --welcome-tint: var(--dsw-desktop-window-tint);
   --ds-transition-duration: 0.2s;
-  --ds-transition-duration-slow: 0.3s;
   --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-  --dsw-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --dsw-font-family-brand: 'Montserrat', var(--dsw-font-family);
+  --dsw-font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --dsw-font-family-code: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   body {
-    --dsw-alias-label-primary: #f9fafb;
-    --dsw-alias-label-secondary: #cfd3d6;
-    --dsw-alias-label-tertiary: #adb2b8;
-    --dsw-alias-label-primary-inverted: #353638;
-    --dsw-alias-button-primary-hover: #ebeef2;
-    --dsw-alias-button-elevated-fill: #43454a;
-    --dsw-alias-button-floating-hover: #353638;
-    --dsw-alias-border-l2: #ffffff1f;
-    --dsw-alias-border-l4: #ffffff33;
-    --dsw-alias-label-caption: #81858c;
+    --dsw-alias-label-primary: #ececec;
+    --dsw-alias-label-secondary: #b8b8b8;
+    --dsw-alias-label-tertiary: #a0a0a0;
+    --dsw-alias-label-primary-inverted: #1a1a1a;
+    --dsw-alias-button-primary-hover: #d6d6d6;
+    --dsw-alias-button-floating-hover: rgb(255 255 255 / 0.07);
+    --dsw-alias-border-l2: rgb(255 255 255 / 0.1);
+    --dsw-alias-border-l4: rgb(255 255 255 / 0.18);
+    --dsw-alias-label-caption: #8a8a8a;
     --zb-accent: #a99bf5;
+    --zb-page: #161616;
+    --zb-wash: rgb(255 255 255 / 0.08);
+    --zb-danger: #f28b82;
   }
 }
 
@@ -63,14 +69,17 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   padding: 6px 16px;
   background: var(--welcome-tint);
   color: var(--dsw-alias-label-primary);
-  font-family: var(--dsw-font-family-brand);
-  font-weight: 300;
+  font-family: var(--dsw-font-family);
   user-select: none;
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+html[data-platform='linux'] #root {
+  background: var(--zb-page);
 }
 
 .titlebar {
@@ -78,98 +87,103 @@ body {
   app-region: drag;
 }
 
+/* One centered column, 352px wide: wordmark, the step's heading and line, then its buttons. */
 .welcome {
-  display: grid;
+  display: flex;
   flex: 1;
-  min-height: 0;
-  grid-template-rows: 40px minmax(0, 1fr) 104px;
-  justify-items: center;
+  flex-direction: column;
   align-items: center;
-  padding: 24px 48px 76px;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 24px 56px;
 }
 
+.welcome > .brand,
 .welcome > .tagline,
 .welcome > .key-form,
-.welcome > #auth-page {
-  grid-row: 2;
-  grid-column: 1;
+.welcome > #auth-page,
+.welcome > .actions {
+  width: 100%;
+  max-width: 352px;
 }
 
 .brand {
   display: flex;
   flex: none;
-  align-items: center;
   justify-content: center;
-  gap: 12px;
-  width: 100%;
-  height: 40px;
   color: var(--dsw-alias-label-primary);
-  font-family: var(--dsw-font-family-brand);
-  font-size: 30px;
-  line-height: 40px;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
   user-select: none;
   -webkit-user-drag: none;
 }
 
-.brand-mark {
-  width: 40px;
-  height: 26px;
-  fill: var(--zb-accent);
-}
-
-.brand-name { font-weight: 500; }
-.brand-product { color: var(--dsw-alias-label-secondary); font-weight: 300; }
-
-.device-code {
-  margin: 16px 0 0 !important;
-  color: var(--dsw-alias-label-primary) !important;
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 28px !important;
-  line-height: 36px !important;
-  letter-spacing: 0.12em !important;
-  user-select: text;
-}
-
 .tagline {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 24px;
-  font-weight: 300;
-  line-height: 40px;
+  margin: 24px 0 0;
   text-align: center;
-  white-space: nowrap;
 }
 
 .tagline h1,
-.tagline p {
+.key-heading h1 {
   margin: 0;
-  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  outline: none;
 }
 
 .tagline em {
-  color: var(--dsw-alias-label-primary);
-  font-family: var(--dsw-font-family-brand);
-  font-size: 26px;
   font-style: normal;
-  font-weight: 500;
 }
 
-:lang(en) .tagline em {
-  font-size: inherit;
+.tagline p,
+.key-heading p {
+  margin: 8px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.key-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.key-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+#auth-page {
+  margin-top: 24px;
+}
+
+.device-code {
+  margin: 20px 0 0 !important;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--zb-wash);
+  color: var(--dsw-alias-label-primary) !important;
+  font-family: var(--dsw-font-family-code);
+  font-size: 26px !important;
+  font-weight: 500;
+  line-height: 1.2 !important;
+  letter-spacing: 0.18em !important;
+  user-select: text;
 }
 
 .actions {
-  position: relative;
-  grid-row: 3;
-  grid-column: 1;
-  align-self: stretch;
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 16px;
-  width: 240px;
+  gap: 8px;
+  margin-top: 28px;
 }
 
 .actions button {
@@ -177,31 +191,32 @@ body {
   align-items: center;
   justify-content: center;
   height: 44px;
-  padding: 8px 16px;
-  border: 1px solid transparent;
-  border-radius: 10px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 999px;
   font-family: var(--dsw-font-family);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   line-height: 22px;
-  opacity: 1;
   app-region: no-drag;
   cursor: pointer;
   transition:
     background-color var(--ds-transition-duration) var(--ds-ease-in-out),
-    border-color var(--ds-transition-duration) var(--ds-ease-in-out),
-    opacity var(--ds-transition-duration) var(--ds-ease-in-out),
-    color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
+    color var(--ds-transition-duration) var(--ds-ease-in-out),
+    opacity var(--ds-transition-duration) var(--ds-ease-in-out);
 }
 
+/* Disabled stays legible: the button fades, the pointer says it can't be used. */
 .actions button:disabled {
   cursor: not-allowed;
-  opacity: 0.4;
+  opacity: 0.5;
 }
 
-.actions button:focus-visible {
-  outline: 2px solid var(--dsw-alias-label-primary);
-  outline-offset: 3px;
+.actions button:focus-visible,
+.copy-link:focus-visible,
+.key-field input:focus-visible {
+  outline: 2px solid var(--zb-accent);
+  outline-offset: 2px;
 }
 
 .primary {
@@ -213,40 +228,22 @@ body {
   background: var(--dsw-alias-button-primary-hover);
 }
 
-.actions .secondary {
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-button-elevated-fill);
-  color: var(--dsw-alias-label-primary);
+/* Secondary choices are quiet, as on the site: muted text that fills on hover. */
+.actions .secondary,
+.actions .back {
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
 }
 
 .actions .back {
-  position: absolute;
-  top: calc(100% + 16px);
-  left: 50%;
-  transform: translateX(-50%);
-  white-space: nowrap;
-  min-width: 58px;
-  height: 28px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 24px;
-  corner-shape: round;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-family: var(--dsw-font-family-brand);
-  font-weight: 300;
+  height: 36px;
   font-size: 14px;
-  line-height: 20px;
 }
 
-/* Platform text actions use color-only hover, preserving the native backdrop. */
+.actions .secondary:hover:not(:disabled),
 .actions .back:hover:not(:disabled) {
-  color: var(--dsw-alias-brand-primary);
-}
-
-.actions .back:disabled {
-  color: var(--dsw-alias-label-caption);
-  opacity: 1;
+  background: var(--dsw-alias-button-floating-hover);
+  color: var(--dsw-alias-label-primary);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -255,68 +252,30 @@ body {
   }
 }
 
-.actions .secondary:hover:not(:disabled) {
-  background: var(--dsw-alias-button-floating-hover);
-}
-
-.key-form {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 40px;
-  width: 440px;
-}
-
-.key-heading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  text-align: center;
-}
-
-.key-heading h1 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 400;
-  line-height: 32px;
-  letter-spacing: 0.01em;
-}
-
-.key-heading p {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 16px;
-  font-weight: 300;
-  line-height: 22px;
-  letter-spacing: 0.02em;
-}
-
 .key-field {
   position: relative;
   width: 100%;
 }
 
-/* Text inputs match :focus-visible after pointer focus too; their border carries focus. */
 .key-field input {
   display: block;
   width: 100%;
-  height: 48px;
-  padding: 7px 14px;
-  border: 1px solid var(--dsw-alias-border-l4);
-  border-radius: 12px;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
   outline: none;
-  background: transparent;
+  background: var(--zb-page);
   color: var(--dsw-alias-label-primary);
   font-family: inherit;
-  font-weight: inherit;
-  font-size: 14px;
-  line-height: 24px;
+  font-size: 15px;
   user-select: text;
+  transition: border-color var(--ds-transition-duration) var(--ds-ease-in-out);
 }
 
-.key-field input:focus {
-  border-color: var(--dsw-alias-brand-primary);
+
+.key-field input[aria-invalid='true'] {
+  border-color: var(--zb-danger);
 }
 
 .key-field input::placeholder {
@@ -324,14 +283,16 @@ body {
   opacity: 1;
 }
 
+.key-field input:disabled {
+  opacity: 0.6;
+}
+
 .key-error {
-  position: absolute;
-  top: 100%;
-  width: 100%;
   margin: 8px 0 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  line-height: 22px;
+  color: var(--zb-danger);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
 }
 
 .visually-hidden {
@@ -343,31 +304,40 @@ body {
   white-space: nowrap;
 }
 
-.auth-expired { gap: 12px; padding-top: 28px; }
-#auth-status { font-size: 20px; line-height: 24px; font-weight: 400; letter-spacing: normal; }
-.auth-expired p { line-height: 16px; letter-spacing: normal; }
+#auth-status {
+  outline: none;
+}
 
-
-.auth-waiting { gap: 12px; padding-top: 28px; }
-.auth-waiting p { line-height: 16px; letter-spacing: normal; }
 .auth-waiting .copy-link {
-  margin-top: 20px;
-  padding: 0;
-  width: 240px;
-  min-height: 17px;
+  margin-top: 16px;
+  padding: 4px 8px;
   border: 0;
-  border-radius: 0;
+  border-radius: 999px;
   background: transparent;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--zb-accent);
   font-family: inherit;
-  font-weight: inherit;
   font-size: 14px;
   line-height: 20px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: pointer;
   app-region: no-drag;
-  text-decoration: underline;
 }
-#auth-loading:disabled { opacity: 1; }
-.actions .welcome-loading { color: inherit; }
 
-.auth-waiting .copy-link:disabled { cursor: default; }
+.auth-waiting .copy-link:disabled {
+  color: var(--dsw-alias-label-secondary);
+  text-decoration: none;
+  cursor: default;
+}
+
+/* While the browser is open, the primary slot is a quiet progress line, not a button. */
+#auth-loading:disabled {
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  opacity: 1;
+  cursor: progress;
+}
+
+.actions .welcome-loading {
+  color: inherit;
+}

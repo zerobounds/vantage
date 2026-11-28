@@ -1,6 +1,6 @@
 Zerobounds Harness
 Zerobounds Harness
-Welcome to Zerobounds Harness
-Agents on Zerobounds models.
+Sign in to Harness
+Use your Zerobounds account. Harness gets its own API key for this computer.
 Sign in with Zerobounds
-Add API Key
+Add an API key

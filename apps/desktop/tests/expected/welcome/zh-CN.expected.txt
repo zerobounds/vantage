@@ -1,6 +1,6 @@
 Zerobounds Harness
 Zerobounds Harness
-欢迎使用 Zerobounds Harness
-基于 Zerobounds 模型的智能体。
+登录 Harness
+使用你的 Zerobounds 账号。Harness 会为这台电脑获取单独的 API 密钥。
 使用 Zerobounds 登录
-添加 API Key
+添加 API 密钥

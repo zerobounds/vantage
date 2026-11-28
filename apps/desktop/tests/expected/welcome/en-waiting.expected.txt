@@ -1,7 +1,7 @@
 Zerobounds Harness
 Zerobounds Harness
-Browser didn’t open automatically?
-Copy sign-in link
-Completing sign in… [disabled]
+Continue in your browser
+Copy the sign-in link
+Signing in… [disabled]
 Cancel
-Copy the sign-in link and open it in your browser to sign in.
+Approve the sign-in on the Zerobounds page that opened. If no page opened, copy the link and open it yourself.

@@ -1,8 +1,8 @@
 Zerobounds Harness
 Zerobounds Harness
-Add an API key to get started
-Paste a Zerobounds API key (it starts with zbt_) to start using Harness
-Enter API key [password]
-Save and continue [disabled]
-Set up later
-Back to sign in
+Add an API key
+Paste a key from the API keys page on Zerobounds. It starts with zbt_.
+API key [password]
+Save key [disabled]
+Not now
+Back

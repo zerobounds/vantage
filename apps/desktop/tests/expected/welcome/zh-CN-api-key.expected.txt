@@ -1,8 +1,8 @@
 Zerobounds Harness
 Zerobounds Harness
-添加一个 API Key 开始使用
-粘贴 Zerobounds API Key（以 zbt_ 开头）即可开始使用 Harness
+添加 API 密钥
+粘贴 Zerobounds API 密钥页面上的密钥，以 zbt_ 开头。
 输入 API 密钥 [password]
-保存并继续 [disabled]
-稍后配置
-返回登录
+保存密钥 [disabled]
+以后再说
+返回
