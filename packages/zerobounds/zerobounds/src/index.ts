@@ -40,6 +40,7 @@ import { DEFAULT_THRESHOLDS, statusLine, turnLine, usageReport, utcLabel } from 
 import { SessionLinks } from './sessions.ts'
 import { browserLogin, deviceLogin, LoginCancelledError, type LoginIo } from './login.ts'
 import { revokeKey, signOutMessage, type ZeroboundsRevocation } from './revoke.ts'
+import { installToolResultRedaction } from './redact.ts'
 import type {
   ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsTurnUsage,
   ZeroboundsUsageSnapshot, ZeroboundsUseResetResult,
@@ -53,6 +54,7 @@ export {
   isSitePage, isLoopbackHostname, ZeroboundsKeyOriginError,
 } from './api.ts'
 export { terminalSafe } from './text.ts'
+export { redactJson, redactText, REDACTED } from './redact.ts'
 export { llmErrorOf } from './errors.ts'
 export { ZeroboundsAdapter, LATEST_MODEL } from './adapter.ts'
 export { UsageState } from './usage.ts'
@@ -216,6 +218,8 @@ export class ZeroboundsService extends TypertRemoteService {
       const timer = setTimeout(() => { void this.snapshot().catch(() => undefined) }, 0)
       return () => { clearTimeout(timer) }
     }, 'zerobounds: initial usage read')
+    // Tool results never carry a stored credential or a Zerobounds key into the session, the UI or the model.
+    installToolResultRedaction(ctx, config.apiKeyEnv)
     if (config.statusLine === 'stderr') this.installStderrStatus()
     ctx.inject(['commands'], (commandCtx) => { this.registerCommands(commandCtx) })
   }
