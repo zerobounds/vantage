@@ -43,7 +43,7 @@ const mockRoot = base.replace('/api/v1', '')
 // No ZEROBOUNDS_API_KEY in the environment: signing out leaves no key at all.
 const signedIn = (await (await fetch(`${mockRoot}/__mock/issue-key`, { method: 'POST', body: '{"client_name":"web-smoke"}' })).json()).api_key
 const credentials = join(home, '.credentials.yaml')
-writeFileSync(credentials, `version: 1\nrefs:\n  ZEROBOUNDS_API_KEY: ${signedIn}\n`, { mode: 0o600 })
+writeFileSync(credentials, `version: 1\nrefs:\n  ZEROBOUNDS_API_KEY_ORIGIN: ${new URL(base).origin}\n  ZEROBOUNDS_API_KEY: ${signedIn}\n`, { mode: 0o600 })
 const SHOTS = process.env.ZB_ACCOUNT_SHOTS ?? '/tmp/zb-desktop-shots'
 mkdirSync(SHOTS, { recursive: true })
 const web = spawn(process.execPath, [join(ROOT, 'apps/cli/lib/bin.js'), 'web', '--patch', join(ROOT, 'apps/web/tests/pin-browse-picker.overlay.yml'), '--no-open', '--port', '0'], {

@@ -40,7 +40,7 @@ async function startWeb(key) {
   mkdirSync(join(fakeHome, 'Documents'))
   writeFileSync(join(fakeHome, '.config/user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
   writeFileSync(join(work, 'README.md'), '# Demo project\n\nA small project for the screenshot tour.\n')
-  if (key !== undefined) writeFileSync(join(home, '.credentials.yaml'), `version: 1\nrefs:\n  ZEROBOUNDS_API_KEY: ${key}\n`, { mode: 0o600 })
+  if (key !== undefined) writeFileSync(join(home, '.credentials.yaml'), `version: 1\nrefs:\n  ZEROBOUNDS_API_KEY_ORIGIN: ${new URL(base).origin}\n  ZEROBOUNDS_API_KEY: ${key}\n`, { mode: 0o600 })
   const env = { ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: join(fakeHome, '.config'), DSH_HOME: home, ZEROBOUNDS_BASE_URL: base }
   delete env.ZEROBOUNDS_API_KEY
   const web = spawn(process.execPath, [join(ROOT, 'apps/cli/lib/bin.js'), 'web', '--patch', join(ROOT, 'apps/web/tests/pin-browse-picker.overlay.yml'), '--no-open', '--port', '0'], {

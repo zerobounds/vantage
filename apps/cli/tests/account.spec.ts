@@ -45,7 +45,10 @@ afterEach(() => {
 
 const issue = async (): Promise<string> =>
   ((await (await fetch(`${root}/__mock/issue-key`, { method: 'POST', body: '{}' })).json()) as { api_key: string }).api_key
-const store = (key: string) => writeStoredRef(join(home, CREDENTIALS_FILENAME), 'ZEROBOUNDS_API_KEY', key)
+const store = async (key: string) => {
+  await writeStoredRef(join(home, CREDENTIALS_FILENAME), 'ZEROBOUNDS_API_KEY_ORIGIN', new URL(base).origin)
+  await writeStoredRef(join(home, CREDENTIALS_FILENAME), 'ZEROBOUNDS_API_KEY', key)
+}
 
 describe('zb login and zb usage show the signed-in account', () => {
   it('zb login (browser) prints "Signed in as <name>." after storing the new key', async () => {

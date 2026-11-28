@@ -7,6 +7,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BrandWordmark, Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import { isSitePage } from '@deepseek-ai/dsh-zerobounds/site'
 import type { ZeroboundsSignInView, ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds/types'
 import type { ZeroboundsController } from './controller.ts'
 import css from './SignInPanel.module.css'
@@ -113,7 +114,8 @@ export function SignInPanel({ variant, zb, useZbSignIn, useZbPageBlocked, useZbU
       </form>
     )
   } else if (stage === 'browser' && view !== null) {
-    const url = view.authorizeUrl
+    // Only a page of the site this Harness signs in to becomes a link.
+    const url = view.authorizeUrl !== null && isSitePage(view.authorizeUrl, site) ? view.authorizeUrl : null
     body = (
       <>
         {title('Continue in your browser')}
@@ -131,7 +133,7 @@ export function SignInPanel({ variant, zb, useZbSignIn, useZbPageBlocked, useZbU
       </>
     )
   } else if (stage === 'code' && view !== null) {
-    const uri = view.verificationUri ?? `${site}/connect`
+    const uri = view.verificationUri !== null && isSitePage(view.verificationUri, site) ? view.verificationUri : `${site}/connect`
     body = (
       <>
         {title('Enter this code')}

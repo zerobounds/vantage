@@ -10,13 +10,15 @@ import { join } from 'node:path'
 import { CREDENTIALS_FILENAME, parseCredentialsDocument, writeStoredRef } from '@deepseek-ai/dsh-credentials-local'
 import { dshHomeDisplay, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
-  accountLabel, DEFAULT_BASE_URL, fetchAccount, llmErrorOf, normalizeBaseURL, statusLine, usageReport, UsageState, zbJson, ZeroboundsApiError,
+  accountLabel, assertKeyOrigin, DEFAULT_BASE_URL, fetchAccount, keyOriginRef, llmErrorOf, normalizeBaseURL, statusLine, usageReport,
+  UsageState, zbJson, ZeroboundsApiError,
 } from '@deepseek-ai/dsh-zerobounds'
 import type { ZeroboundsAccount, ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { browserLogin, canOpenBrowser, deviceLogin, openWithSystemBrowser, type IssuedKey } from './login.ts'
 
 const REF = 'ZEROBOUNDS_API_KEY'
+const ORIGIN_REF = keyOriginRef(REF)
 
 /** Account subcommands handled before profile parsing. */
 export const ACCOUNT_COMMANDS = ['login', 'logout', 'usage'] as const
@@ -82,11 +84,23 @@ async function promptHidden(question: string): Promise<string> {
   })
 }
 
-async function storedKey(): Promise<string | undefined> {
+/**
+ * The stored key and the origin recorded beside it. Like the credential store,
+ * a file other users can read is ignored.
+ */
+async function storedKey(): Promise<{ key: string; origin: string | undefined } | undefined> {
   const file = credentialsFile()
   let text: string
-  try { text = await readFile(file, 'utf8') } catch (_absent) { return undefined }
-  return parseCredentialsDocument(text, file).refs.get(REF)
+  try {
+    if (process.platform !== 'win32' && ((await stat(file)).mode & 0o077) !== 0) {
+      process.stderr.write(`zb: ignoring ${file}: other users can read it; run chmod 600 on it\n`)
+      return undefined
+    }
+    text = await readFile(file, 'utf8')
+  } catch (_absent) { return undefined }
+  const refs = parseCredentialsDocument(text, file).refs
+  const key = refs.get(REF)?.trim()
+  return key === undefined || key.length === 0 ? undefined : { key, origin: refs.get(ORIGIN_REF)?.trim() }
 }
 
 /**
@@ -102,7 +116,9 @@ async function accountOf(root: string, key: string): Promise<ZeroboundsAccount |
   }
 }
 
-async function save(key: string): Promise<boolean> {
+/** Store a key with the origin that issued it, which is the only origin it is ever sent to. */
+async function save(key: string, root: string): Promise<boolean> {
+  await writeStoredRef(credentialsFile(), ORIGIN_REF, new URL(root).origin)
   return writeStoredRef(credentialsFile(), REF, key)
 }
 
@@ -114,8 +130,8 @@ async function pasteLogin(args: readonly string[]): Promise<number> {
   if (key.length === 0) { process.stderr.write('zb: no key given\n'); return 1 }
   if (/\s/u.test(key)) { process.stderr.write('zb: the key contains whitespace; paste only the key\n'); return 1 }
   if (!key.startsWith('zbt_')) process.stderr.write('zb: warning: Zerobounds keys start with zbt_; storing it anyway\n')
+  const root = baseURL(args)
   if (!args.includes('--no-verify')) {
-    const root = baseURL(args)
     try {
       await zbJson({ baseURL: root, apiKey: async () => key }, '/usage')
     } catch (error) {
@@ -125,7 +141,7 @@ async function pasteLogin(args: readonly string[]): Promise<number> {
       process.stderr.write('zb: storing it anyway; rerun with --no-verify to skip this check\n')
     }
   }
-  const replaced = await save(key)
+  const replaced = await save(key, root)
   process.stdout.write(`${replaced ? 'Replaced' : 'Saved'} your Zerobounds API key in ${dshHomeDisplay(resolveDshHome())}/${CREDENTIALS_FILENAME} (mode 600).\n`)
   if (process.env[REF] !== undefined) process.stdout.write(`Note: ${REF} is also set in your environment; the stored key takes precedence.\n`)
   return 0
@@ -137,7 +153,7 @@ async function login(args: readonly string[]): Promise<number> {
   const io = {
     say: (line: string) => { process.stderr.write(`${line}\n`) },
     openBrowser: openWithSystemBrowser,
-    sleep: (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms) }),
+    sleep: (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }),
   }
   let key: IssuedKey | undefined
   try {
@@ -147,7 +163,7 @@ async function login(args: readonly string[]): Promise<number> {
     process.stderr.write(`zb: ${error instanceof Error ? error.message : String(error)}\n`)
     return 1
   }
-  const replaced = await save(key.apiKey)
+  const replaced = await save(key.apiKey, root)
   const expires = key.expiresAt === null ? '' : ` It expires ${key.expiresAt.slice(0, 10)}.`
   process.stdout.write(`Signed in. Created API key "${key.name}" and ${replaced ? 'replaced the' : 'saved it as your'} stored key (${dshHomeDisplay(resolveDshHome())}/${CREDENTIALS_FILENAME}, mode 600).${expires}\n`)
   const account = await accountOf(root, key.apiKey)
@@ -158,6 +174,7 @@ async function login(args: readonly string[]): Promise<number> {
 
 async function logout(args: readonly string[]): Promise<number> {
   const removed = await writeStoredRef(credentialsFile(), REF, undefined)
+  await writeStoredRef(credentialsFile(), ORIGIN_REF, undefined)
   const keysPage = `${new URL(baseURL(args)).origin}/keys`
   process.stdout.write(removed
     ? `Removed the stored Zerobounds API key from this computer. The key itself still works until it expires; revoke it on the API keys page if you no longer need it: ${keysPage}\n`
@@ -167,8 +184,11 @@ async function logout(args: readonly string[]): Promise<number> {
 }
 
 async function usage(args: readonly string[]): Promise<number> {
-  const key = (await storedKey()) ?? process.env[REF]?.trim()
+  const stored = await storedKey()
   const root = baseURL(args)
+  // A stored key goes only to the origin that issued it.
+  if (stored !== undefined) assertKeyOrigin(stored.origin, root)
+  const key = stored?.key ?? process.env[REF]?.trim()
   const state = new UsageState(new URL(root).host, [80, 95])
   let account: ZeroboundsAccount | null = null
   if (key === undefined || key.length === 0) {

@@ -29,6 +29,12 @@ beforeAll(async () => {
   })
   mockRoot = root.replace('/api/v1', '')
 })
+/** Store a key as `zb login` does: with the origin that issued it (the mock's). */
+async function storeKey(file: string, key: string): Promise<void> {
+  await writeStoredRef(file, 'ZEROBOUNDS_API_KEY_ORIGIN', new URL(root).origin)
+  await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', key)
+}
+
 afterAll(() => { server.kill() })
 beforeEach(async () => {
   await fetch(`${mockRoot}/__mock/reset`, { method: 'POST' })
@@ -79,7 +85,7 @@ describe('GET /me', () => {
 describe('ZeroboundsService account and signOut', () => {
   it('reads the account of the stored key, caches it, and never exposes the key', async () => {
     const key = await signedInKey()
-    await writeStoredRef(join(home, CREDENTIALS_FILENAME), 'ZEROBOUNDS_API_KEY', key)
+    await storeKey(join(home, CREDENTIALS_FILENAME), key)
     const zb = await service()
     const account = await zb.account()
     expect(account?.email).toBe('mock.user@example.com')
@@ -92,23 +98,23 @@ describe('ZeroboundsService account and signOut', () => {
   it('shows no account for a pasted key or no key', async () => {
     const zb = await service()
     expect(await zb.account()).toBeNull()
-    await writeStoredRef(join(home, CREDENTIALS_FILENAME), 'ZEROBOUNDS_API_KEY', PASTED)
+    await storeKey(join(home, CREDENTIALS_FILENAME), PASTED)
     expect(await zb.account()).toBeNull()
   })
 
   it('reads again when the key changes', async () => {
     const file = join(home, CREDENTIALS_FILENAME)
-    await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', PASTED)
+    await storeKey(file, PASTED)
     const zb = await service()
     expect(await zb.account()).toBeNull()
-    await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', await signedInKey())
+    await storeKey(file, await signedInKey())
     expect((await zb.account())?.name).toBe('Mock User')
   })
 
   it('signs out: removes the stored key, forgets the account, and reports usage as not configured', async () => {
     const file = join(home, CREDENTIALS_FILENAME)
     const key = await signedInKey()
-    await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', key)
+    await storeKey(file, key)
     const zb = await service()
     expect((await zb.refresh()).configured).toBe(true)
     expect(await zb.account()).not.toBeNull()
@@ -123,7 +129,7 @@ describe('ZeroboundsService account and signOut', () => {
   it('signs out through a mounted credential store', async () => {
     const file = join(home, CREDENTIALS_FILENAME)
     const key = await signedInKey()
-    await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', key)
+    await storeKey(file, key)
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(LocalCredentialProvider, { path: file, dshHome: home, watch: false })

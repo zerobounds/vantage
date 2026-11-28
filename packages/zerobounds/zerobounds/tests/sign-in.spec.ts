@@ -30,6 +30,12 @@ beforeAll(async () => {
   })
   mockRoot = root.replace('/api/v1', '')
 })
+/** Store a key as `zb login` does: with the origin that issued it (the mock's). */
+async function storeKey(file: string, key: string): Promise<void> {
+  await writeStoredRef(file, 'ZEROBOUNDS_API_KEY_ORIGIN', new URL(root).origin)
+  await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', key)
+}
+
 afterAll(() => { server.kill() })
 beforeEach(async () => {
   await fetch(`${mockRoot}/__mock/reset`, { method: 'POST' })
@@ -154,7 +160,7 @@ describe('pasted keys and resets from the Web UI', () => {
   })
 
   it('spends a banked reset, then says when none are left', async () => {
-    await writeStoredRef(join(home, CREDENTIALS_FILENAME), 'ZEROBOUNDS_API_KEY', PASTED)
+    await storeKey(join(home, CREDENTIALS_FILENAME), PASTED)
     const zb = (await service()).zerobounds
     expect((await zb.refresh()).resetCredits).toBe(1)
     const spent = await zb.useReset()
@@ -166,7 +172,7 @@ describe('pasted keys and resets from the Web UI', () => {
     const file = join(home, CREDENTIALS_FILENAME)
     const zb = (await service()).zerobounds
     expect((await zb.snapshot()).configured).toBe(false)
-    await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', PASTED)
+    await storeKey(file, PASTED)
     expect((await zb.snapshot()).configured).toBe(true)
     await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', undefined)
     expect((await zb.snapshot()).configured).toBe(false)

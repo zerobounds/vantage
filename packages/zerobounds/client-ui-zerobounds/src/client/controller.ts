@@ -4,6 +4,7 @@
  * Remote namespace); the API key itself never reaches the browser.
  */
 import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import { isSitePage } from '@deepseek-ai/dsh-zerobounds/site'
 import type {
   ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsUsageSnapshot,
   ZeroboundsUseResetResult,
@@ -117,7 +118,7 @@ export class ZeroboundsController {
     this.configured = snapshot.configured
   }
 
-  /** Remove the stored key on this computer. */
+  /** Revoke the stored key (keys from sign-in) and remove it from this computer. */
   async signOut(): Promise<void> {
     try {
       const result = await this.remote.signOut()
@@ -157,6 +158,9 @@ export class ZeroboundsController {
    * @param tab - a tab prepared during the click, if any.
    */
   openApprovalPage(url: string, tab: OpenedWindow | null = null): void {
+    const site = this.usage.getSnapshot()?.siteUrl
+    // Only a page of the site this Harness signs in to is opened.
+    if (site !== undefined && !isSitePage(url, site)) { tab?.close(); return }
     if (tab !== null && !tab.closed) { tab.location.replace(url); return }
     const opened = this.env.open(url)
     // Desktop hands the URL to the system browser and reports no window either way.

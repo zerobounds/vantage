@@ -12,6 +12,8 @@ import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { hostname } from 'node:os'
+import { isSitePage } from './site.ts'
+import { terminalSafe } from './text.ts'
 
 /** Result of a completed sign-in. */
 export interface IssuedKey {
@@ -104,7 +106,7 @@ async function post<T>(base: string, path: string, body: unknown, io?: Pick<Logi
   try { parsed = JSON.parse(text) } catch (_notJson) { parsed = undefined }
   if (!response.ok) {
     const error = (parsed as { error?: ApiErrorBody } | undefined)?.error ?? {}
-    throw new AuthHttpError(response.status, typeof error.code === 'string' ? error.code : '', error.message ?? `HTTP ${response.status}`)
+    throw new AuthHttpError(response.status, typeof error.code === 'string' ? error.code : '', terminalSafe(error.message ?? `HTTP ${response.status}`))
   }
   return parsed as T
 }
@@ -113,30 +115,54 @@ interface TokenResponse { api_key: string; name: string; prefix: string; expires
 
 function issued(body: TokenResponse): IssuedKey {
   if (typeof body?.api_key !== 'string' || body.api_key.length === 0) throw new LoginError('The sign-in finished but no API key came back. Run zb login again.')
-  return { apiKey: body.api_key, name: body.name, prefix: body.prefix, expiresAt: body.expires_at ?? null }
+  const text = (value: unknown): string => (typeof value === 'string' ? terminalSafe(value) : '')
+  return { apiKey: body.api_key, name: text(body.name), prefix: text(body.prefix), expiresAt: typeof body.expires_at === 'string' ? body.expires_at : null }
+}
+
+/** Longest sign-in wait honored from the server's `expires_in`, in seconds. */
+const MAX_EXPIRES_IN_SECONDS = 3600
+
+/**
+ * The server's `expires_in` as a bounded wait: `setTimeout` fires at once for a delay past 2^31-1 ms.
+ * @param value - the server's `expires_in`.
+ * @returns seconds from 1 to {@link MAX_EXPIRES_IN_SECONDS}; 600 when absent or invalid.
+ */
+function expiresInSeconds(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.min(value, MAX_EXPIRES_IN_SECONDS) : 600
+}
+
+/**
+ * The sign-in tests' browser stand-in (`ZB_BROWSER`), honored only in a test
+ * run (`NODE_ENV=test`, which vitest and the mock e2e suites set): outside
+ * tests, no variable decides which program receives the sign-in address.
+ * @param env - process environment.
+ * @returns the stand-in's path, or undefined.
+ */
+function testBrowser(env: NodeJS.ProcessEnv): string | undefined {
+  return env.NODE_ENV === 'test' && env.ZB_BROWSER ? env.ZB_BROWSER : undefined
 }
 
 /**
  * Whether a browser can plausibly be opened here: not over SSH, and on Linux
- * only with a graphical session. `ZB_BROWSER` forces the browser flow.
+ * only with a graphical session. In a test run `ZB_BROWSER` forces the browser flow.
  * @param env - process environment.
  * @returns true when the browser flow should be tried first.
  */
 export function canOpenBrowser(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.ZB_BROWSER) return true
+  if (testBrowser(env) !== undefined) return true
   if (env.SSH_CONNECTION || env.SSH_TTY) return false
   if (process.platform === 'linux') return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY)
   return true
 }
 
 /**
- * Open a URL with the platform opener, or the `$ZB_BROWSER` executable when set
- * (run without a shell, with the URL as its only argument).
+ * Open a URL with the platform opener, or in a test run the `$ZB_BROWSER`
+ * executable when set (run without a shell, with the URL as its only argument).
  * @param url - the authorize URL.
  * @returns whether the opener started successfully.
  */
 export function openWithSystemBrowser(url: string): Promise<boolean> {
-  const custom = process.env.ZB_BROWSER
+  const custom = testBrowser(process.env)
   const [command, args] = custom
     ? [custom, [url]] as const
     : process.platform === 'darwin' ? ['open', [url]] as const
@@ -208,14 +234,14 @@ export async function browserLogin(base: string, io: LoginIo): Promise<IssuedKey
       server.close()
       return await pollDevice(base, started, io)
     }
-    const authorizeUrl = started.authorize_url
     // Only ever open a page of the site we are signing in to.
-    if (new URL(authorizeUrl).origin !== site) throw new LoginError(`Refusing to open an unexpected sign-in address (${new URL(authorizeUrl).origin}).`)
+    if (!isSitePage(started.authorize_url, base)) throw new LoginError(`Refusing to open an unexpected sign-in address (it is not on ${new URL(base).host}).`)
+    const authorizeUrl = new URL(started.authorize_url).href
     const opened = await io.openBrowser(authorizeUrl)
     io.say(opened ? 'Opened your browser to sign in to Zerobounds.' : 'Could not open a browser.')
     io.say(`If your browser didn't open: ${authorizeUrl}`)
     io.say('Waiting for you to approve the sign-in…')
-    const seconds = started.expires_in ?? 600
+    const seconds = expiresInSeconds(started.expires_in)
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new LoginError(`Timed out after ${Math.round(seconds / 60)} minutes waiting for the browser. Run zb login again.`)) }, seconds * 1000)
     })
@@ -257,11 +283,19 @@ async function pollDevice(base: string, started: DeviceStart, io: LoginIo): Prom
   if (started.method !== 'device' || !started.device_code || !started.user_code || !started.verification_uri) {
     throw new LoginError('The sign-in service returned an unexpected answer. Run zb login again, or use zb login --key.')
   }
-  io.say(`Open ${started.verification_uri} and enter ${started.user_code}`)
+  // Only ever show a page of the site we are signing in to; the code itself is printed, so it must be plain text.
+  if (!isSitePage(started.verification_uri, base)) {
+    throw new LoginError(`Refusing to show an unexpected sign-in address (it is not on ${new URL(base).host}). Run zb login again, or use zb login --key.`)
+  }
+  if (!/^[A-Za-z0-9-]{1,32}$/u.test(started.user_code)) {
+    throw new LoginError('The sign-in service returned an unexpected code. Run zb login again, or use zb login --key.')
+  }
+  const verificationUri = new URL(started.verification_uri).href
+  io.say(`Open ${verificationUri} and enter ${started.user_code}`)
   io.say('Waiting for you to approve the sign-in…')
-  io.showDeviceCode?.(started.user_code, started.verification_uri)
-  let interval = Math.max(1, started.interval ?? 5) * 1000
-  const deadline = Date.now() + (started.expires_in ?? 600) * 1000
+  io.showDeviceCode?.(started.user_code, verificationUri)
+  let interval = Math.min(60, Math.max(1, typeof started.interval === 'number' && Number.isFinite(started.interval) ? started.interval : 5)) * 1000
+  const deadline = Date.now() + expiresInSeconds(started.expires_in) * 1000
   while (Date.now() < deadline) {
     await Promise.race([io.sleep(interval), aborted(io.signal)])
     try {
