@@ -1,7 +1,9 @@
 /** Native browser helper handoff keeps Harness credentials out of the child environment. */
 import { EventEmitter } from 'node:events'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { readFileSync, statSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { internals } from '../src/index.ts'
 
@@ -20,10 +22,15 @@ it('scrubs the helper environment and reports spawn or exit failures', async () 
   vi.stubEnv('DSH_HOME', '/must-not-reach-browser')
   const completed = launcher()
   vi.mocked(spawn).mockReturnValueOnce(completed)
-  const completion = internals.openBrowser('http://127.0.0.1:4567')
+  const completion = internals.openBrowser('http://127.0.0.1:4567/?token=secret-launch-token')
   const [command, args, options] = vi.mocked(spawn).mock.calls[0]!
   expect(command).toBe(process.execPath)
-  expect(args).toEqual(['--input-type=module', '--eval', expect.stringContaining('await import('), '--', 'http://127.0.0.1:4567'])
+  // The login URL travels in a private launcher page, never on a command line (/proc/*/cmdline).
+  expect(args).toEqual(['--input-type=module', '--eval', expect.stringContaining('await import('), '--', expect.stringMatching(/^file:\/\/.*\/zb-web-open-[^/]+\/open\.html$/u)])
+  expect(JSON.stringify(args)).not.toContain('secret-launch-token')
+  const page = fileURLToPath(String(args?.at(-1)))
+  expect(readFileSync(page, 'utf8')).toContain('location.replace("http://127.0.0.1:4567/?token=secret-launch-token")')
+  expect(statSync(page).mode & 0o077).toBe(0)
   expect(args?.[2]).toContain("if (process.platform === 'win32')")
   expect(args?.[2]).toContain('launcher.ref()')
   expect(options?.env).not.toHaveProperty('DEEPSEEK_API_KEY')

@@ -10,8 +10,11 @@
 
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import { hostname } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { isSitePage } from './site.ts'
 import { terminalSafe } from './text.ts'
 
@@ -156,18 +159,42 @@ export function canOpenBrowser(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /**
- * Open a URL with the platform opener, or in a test run the `$ZB_BROWSER`
- * executable when set (run without a shell, with the URL as its only argument).
+ * A page that sends the browser to `url`, in a fresh directory only this user
+ * can read, so the approval address is on no command line: the platform opener
+ * and the browser receive the page's file URL. It is deleted after two minutes
+ * or when this process exits.
+ * @param url - the approval page.
+ * @returns the page's file URL.
+ */
+function launcherPage(url: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'zb-login-open-'))
+  const page = join(dir, 'open.html')
+  const attribute = url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+  writeFileSync(page, `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${attribute}"><title>Zerobounds</title>`, { mode: 0o600 })
+  const remove = (): void => { rmSync(dir, { recursive: true, force: true }) }
+  setTimeout(remove, 120_000).unref()
+  process.once('exit', remove)
+  return pathToFileURL(page).href
+}
+
+/**
+ * Open a URL with the platform opener, through a launcher page (see
+ * {@link launcherPage}), or in a test run the `$ZB_BROWSER` executable when set
+ * (run without a shell, with the URL as its only argument).
  * @param url - the authorize URL.
  * @returns whether the opener started successfully.
  */
 export function openWithSystemBrowser(url: string): Promise<boolean> {
   const custom = testBrowser(process.env)
+  let target = url
+  if (custom === undefined) {
+    try { target = launcherPage(url) } catch (_unwritable) { target = url }
+  }
   const [command, args] = custom
     ? [custom, [url]] as const
-    : process.platform === 'darwin' ? ['open', [url]] as const
-      : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] as const
-        : ['xdg-open', [url]] as const
+    : process.platform === 'darwin' ? ['open', [target]] as const
+      : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', target]] as const
+        : ['xdg-open', [target]] as const
   return new Promise((resolve) => {
     try {
       const child = spawn(command, [...args], { stdio: 'ignore', detached: true })
