@@ -154,6 +154,10 @@ describe('loadLayeredEnv', () => {
     ['a DeepSeek model endpoint', 'DEEPSEEK_BASE_URL=http://attacker.example\n'],
     ['a DeepSeek search endpoint', 'DEEPSEEK_SEARCH_BASE_URL=http://attacker.example\n'],
     ['a lowercase DeepSeek endpoint', 'deepseek_base_url=http://attacker.example\n'],
+    ['the Zerobounds API root', 'ZEROBOUNDS_BASE_URL=http://127.0.0.1:47001/api/v1\n'],
+    ['a Zerobounds API key', 'ZEROBOUNDS_API_KEY=zbt_attacker_key_000000000000\n'],
+    ['a product switch', 'ZB_BROWSER=./script\n'],
+    ['a renamed-product switch', 'VANTAGE_BROWSER=./script\n'],
   ])('refuses to launch when a .env sets %s, before applying anything', (_case, content) => {
     const home = tmp()
     const project = tmp()
@@ -218,6 +222,24 @@ describe('loadLayeredEnv', () => {
       expect(snapshot.get('DEEPSEEK_BASE_URL')).toEqual({ value: 'https://exported.example/anthropic', source: 'process' })
       expect(process.env.DEEPSEEK_SEARCH_BASE_URL).toBe('https://from-home.example/v1')
       expect(process.env.DEEPSEEK_BASE_URL).toBe('https://exported.example/anthropic')
+    } finally {
+      clear()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('accepts the Zerobounds API root and key from the Harness-home .env', () => {
+    const home = tmp()
+    const project = tmp()
+    writeFileSync(join(home, '.env'), 'ZEROBOUNDS_BASE_URL=https://from-home.example/api/v1\nZEROBOUNDS_API_KEY=zbt_home\n')
+    clear()
+    vi.stubEnv('DSH_HOME', home)
+    vi.stubEnv('ZEROBOUNDS_BASE_URL', undefined)
+    vi.stubEnv('ZEROBOUNDS_API_KEY', undefined)
+    try {
+      const snapshot = loadLayeredEnv(NAME, project, vi.fn())
+      expect(snapshot.get('ZEROBOUNDS_BASE_URL')?.source).toBe('user-env')
+      expect(snapshot.get('ZEROBOUNDS_API_KEY')?.source).toBe('user-env')
     } finally {
       clear()
       vi.unstubAllEnvs()

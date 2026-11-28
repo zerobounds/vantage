@@ -151,23 +151,28 @@ const BOOTSTRAP_NAMES = new Set([
   'EDITOR', 'VISUAL', 'PAGER', 'BROWSER',
   // Network reach and trust.
   'DEEPSEEK_BASE_URL', 'DEEPSEEK_SEARCH_BASE_URL',
+  // The Zerobounds API root and key: a cloned repository must not choose where the stored key is sent or which key runs.
+  'ZEROBOUNDS_BASE_URL', 'ZEROBOUNDS_API_KEY',
   'SSL_CERT_FILE', 'SSL_CERT_DIR',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
   'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE',
   'NODE_TLS_REJECT_UNAUTHORIZED',
 ])
 
-/** Name prefixes no discovered file may set. */
-const BOOTSTRAP_PREFIXES = ['DSH_', 'XDG_', 'DYLD_', 'BASH_FUNC_']
+/** Name prefixes no discovered file may set; `ZB_` and `VANTAGE_` are the product's own switches. */
+const BOOTSTRAP_PREFIXES = ['DSH_', 'ZB_', 'VANTAGE_', 'XDG_', 'DYLD_', 'BASH_FUNC_']
 
 /** Proxy names the Harness-home `.env` may set in any letter case: proxy clients read both spellings. */
 const HOME_LAYER_PROXY_NAMES = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'])
 
 /**
- * DeepSeek endpoint names the Harness-home `.env` may set only as spelled here: their consumers look them up by
- * exact name on POSIX, so another spelling would load without effect.
+ * Model-endpoint names the Harness-home `.env` may set only as spelled here: their consumers look them up by
+ * exact name on POSIX, so another spelling would load without effect. The Zerobounds key is listed with its endpoint:
+ * the user's own file may hold it, a repository's file may not.
  */
-const HOME_LAYER_ENDPOINT_NAMES = new Set(['DEEPSEEK_BASE_URL', 'DEEPSEEK_SEARCH_BASE_URL'])
+const HOME_LAYER_ENDPOINT_NAMES = new Set([
+  'DEEPSEEK_BASE_URL', 'DEEPSEEK_SEARCH_BASE_URL', 'ZEROBOUNDS_BASE_URL', 'ZEROBOUNDS_API_KEY',
+])
 
 /**
  * Whether the Harness-home `.env` alone may set a bootstrap-only name. Each such name chooses where requests go: a
