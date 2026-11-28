@@ -53,6 +53,23 @@ Artifacts land in `apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifa
 
 Run it with `./zerobounds-harness-<version>-linux-x86_64-unsigned.AppImage`. Where FUSE is unavailable (some containers), add `--appimage-extract-and-run`.
 
+The app always runs inside Chromium's sandbox, which needs unprivileged user namespaces (or, for the tar.gz build only, a setuid `chrome-sandbox` helper). Nothing adds `--no-sandbox` for you: where neither is available Chromium refuses to start, and the AppImage then explains the fix (on stderr, and in a dialog when `zenity` is installed). To fix it:
+
+- Ubuntu 24.04 and later restrict user namespaces with AppArmor. Allow them for the app's executable with a profile in `/etc/apparmor.d/zerobounds-harness`, then run `sudo apparmor_parser -r /etc/apparmor.d/zerobounds-harness`. The AppImage runs its executable from a `/tmp/.mount_*` directory; for the tar.gz build, use the path you extracted it to:
+  ```
+  abi <abi/4.0>,
+  include <tunables/global>
+  profile zerobounds-harness /{tmp/.mount_*,home/*/Applications/zerobounds-harness}/zerobounds-harness flags=(unconfined) {
+    userns,
+    include if exists <local/zerobounds-harness>
+  }
+  ```
+  Or turn the restriction off for every program: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+- Other distributions: enable user namespaces (`sudo sysctl -w kernel.unprivileged_userns_clone=1`, or a non-zero `user.max_user_namespaces`).
+- tar.gz installs where user namespaces stay off: make the helper next to the executable setuid root, `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`. The AppImage cannot use this, because its mount is `nosuid`. Where user namespaces work, leave `chrome-sandbox` as shipped.
+
+Passing `--no-sandbox` yourself still starts the app unsandboxed; don't, except to diagnose.
+
 To add it to the application menu, copy the AppImage and icon somewhere stable and write a `.desktop` entry:
 
 ```sh
