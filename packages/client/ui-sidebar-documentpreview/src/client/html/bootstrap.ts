@@ -9,6 +9,16 @@ export interface HtmlAsset {
   readonly data: Uint8Array<ArrayBuffer>
 }
 
+/**
+ * Policy of the interactive preview document. `document.write` keeps the Document, so the policy also
+ * governs the written file: inline and in-sandbox `blob:` scripts and styles run, while every network
+ * fetch, nested frame, worker, form submission and `<base>` is refused. The iframe's `allow-scripts`-only
+ * sandbox already denies top navigation and same-origin access.
+ */
+export const INTERACTIVE_PREVIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; "
+  + "style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; "
+  + "connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+
 /** Complete bytes for one document; dependencies are finite and never requested by iframe messages. */
 export interface HtmlBundle {
   readonly data: Uint8Array<ArrayBuffer>
@@ -26,7 +36,7 @@ export function createHtmlDocument(bundle: HtmlBundle): string {
     html: decodeText(bundle.data),
     assets: bundle.assets.map(asset => ({ kind: asset.kind, reference: asset.reference, text: decodeText(asset.data) })),
   }))
-  return `<!doctype html><meta charset="utf-8"><script>(()=>{
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${INTERACTIVE_PREVIEW_POLICY}"><script>(()=>{
 const bytes=data=>Uint8Array.from(atob(data),character=>character.charCodeAt(0));
 const text=data=>new TextDecoder('utf-8',{fatal:true}).decode(bytes(data));
 const bundle=JSON.parse(text("${payload}"));
