@@ -66,7 +66,7 @@ function unmetRequirements(fields: Record<string, unknown>, runtimeVersion: stri
     if (typeof range !== 'string') {
       throw new Error(`Plugin manifest peerDependencies[${JSON.stringify(name)}] must be a string`)
     }
-    if (name !== '@deepseek-ai/dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
+    if (name !== '@zerobounds/zb' && name !== '@deepseek-ai/dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
     const requirement = ['workspace:^', 'workspace:~', 'workspace:*'].includes(range) ? runtimeVersion : range
     if (!satisfies(runtimeVersion, requirement)) unmet[name] = range
   }
@@ -112,6 +112,6 @@ export function pluginCompatibilityWarning(issue: PluginCompatibility): string {
   return `Plugin ${key} is incompatible with dsh ${issue.runtimeVersion}: requirements ${JSON.stringify(issue.requirements)}. `
     + 'Running it may cause crashes or data loss. '
     + 'Update the plugin or install a plugin version compatible with this dsh runtime. '
-    + `To accept this risk explicitly, grant the exact-version exemption for ${key} on dsh ${issue.runtimeVersion} with \`dsh plugin allow-version\` or the plugin manager, then retry the installation or restart dsh. `
+    + `To accept this risk explicitly, grant the exact-version exemption for ${key} on zb ${issue.runtimeVersion} with \`zb plugin allow-version\` or the plugin manager, then retry the installation or restart zb. `
     + `Exact-version exemption: ${issue.exempted ? 'active' : 'not active'}.`
 }

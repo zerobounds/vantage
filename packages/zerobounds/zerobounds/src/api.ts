@@ -1,0 +1,227 @@
+/**
+ * HTTP access to the Zerobounds API: Bearer authentication, OpenAI-style error
+ * envelopes, and the `Retry-After` / `X-Request-Id` headers. The API key is
+ * read per request from a resolver and is never logged or put in an error.
+ * @module @deepseek-ai/dsh-zerobounds/api
+ */
+
+import { attributionHeaders } from '@deepseek-ai/dsh-llm'
+
+/** Default public endpoint. */
+export const DEFAULT_BASE_URL = 'https://chat.zerobounds.org/api/v1'
+
+/** The `error` object of a Zerobounds error response. */
+export interface ZeroboundsErrorBody {
+  readonly message?: string
+  readonly type?: string
+  readonly code?: string | null
+  readonly param?: string | null
+  readonly window?: string
+  readonly reset_credits?: number
+  readonly resets_at?: string | null
+  readonly meta?: { readonly message_id?: number }
+}
+
+/** A failed Zerobounds request with the server's stable fields kept apart from its wording. */
+export class ZeroboundsApiError extends Error {
+  /**
+   * @param status - HTTP status; 0 for a transport failure.
+   * @param body - parsed `error` object, empty when the body was not JSON.
+   * @param retryAfterMs - `Retry-After` in milliseconds when present.
+   * @param requestId - the server's `X-Request-Id`.
+   * @param options - error cause.
+   */
+  constructor(
+    readonly status: number,
+    readonly body: ZeroboundsErrorBody,
+    readonly retryAfterMs: number | undefined,
+    readonly requestId: string | undefined,
+    options?: ErrorOptions,
+  ) {
+    super(body.message ?? (status === 0 ? 'Could not reach the Zerobounds API' : `Zerobounds API returned HTTP ${status}`), options)
+    this.name = 'ZeroboundsApiError'
+  }
+
+  /** The stable error code, e.g. `quota_exceeded`, or an empty string. */
+  get code(): string {
+    return typeof this.body.code === 'string' ? this.body.code : ''
+  }
+}
+
+/**
+ * Parse `Retry-After` (seconds or HTTP date) into milliseconds.
+ * @param headers - response headers.
+ * @returns a positive delay, or undefined.
+ */
+export function retryAfterMs(headers: Headers): number | undefined {
+  const value = headers.get('retry-after')
+  if (value === null) return undefined
+  const delay = /^\d+(?:\.\d+)?$/u.test(value.trim()) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isFinite(delay) && delay > 0 ? delay : undefined
+}
+
+/**
+ * Build a {@link ZeroboundsApiError} from a non-OK response, consuming its body.
+ * @param response - the failed response.
+ * @returns the error.
+ */
+export async function apiErrorOf(response: Response): Promise<ZeroboundsApiError> {
+  let body: ZeroboundsErrorBody = {}
+  let text = ''
+  try { text = await response.text() } catch (_unreadableBody) { /* The status still classifies the failure. */ }
+  try {
+    const parsed: unknown = JSON.parse(text)
+    const error = typeof parsed === 'object' && parsed !== null ? (parsed as { error?: unknown }).error : undefined
+    if (typeof error === 'object' && error !== null) body = error as ZeroboundsErrorBody
+  } catch (_nonJsonError) {
+    // A proxy or gateway page; the HTTP status classifies it.
+  }
+  return new ZeroboundsApiError(response.status, body, retryAfterMs(response.headers), response.headers.get('x-request-id') ?? undefined)
+}
+
+/** Connection facts for one request. */
+export interface ZeroboundsConnection {
+  /** API root ending in `/api/v1`, without a trailing slash. */
+  readonly baseURL: string
+  /** Resolves the key for this request; undefined when none is configured. */
+  readonly apiKey: () => Promise<string | undefined>
+}
+
+/** Thrown when no key is configured. */
+export class ZeroboundsNoKeyError extends Error {
+  constructor() {
+    super('No Zerobounds API key is configured. Run `zb login`, or set ZEROBOUNDS_API_KEY.')
+    this.name = 'ZeroboundsNoKeyError'
+  }
+}
+
+/**
+ * Normalize a base URL: trim and drop trailing slashes.
+ * @param url - configured URL.
+ * @returns the root used to join endpoint paths.
+ */
+export function normalizeBaseURL(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/u, '')
+  const parsed = new URL(trimmed)
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error(`Zerobounds base URL must be http(s): ${trimmed}`)
+  return trimmed
+}
+
+/**
+ * Send one authenticated request.
+ * @param connection - endpoint and key resolver.
+ * @param path - endpoint path starting with `/`.
+ * @param init - fetch options; JSON bodies are passed as `json`.
+ * @returns the OK response; non-OK responses throw {@link ZeroboundsApiError}.
+ */
+export async function zbFetch(
+  connection: ZeroboundsConnection,
+  path: string,
+  init: { method?: string; json?: unknown; headers?: Record<string, string>; signal?: AbortSignal; accept?: string } = {},
+): Promise<Response> {
+  const key = await connection.apiKey()
+  if (key === undefined) throw new ZeroboundsNoKeyError()
+  let response: Response
+  try {
+    response = await fetch(`${connection.baseURL}${path}`, {
+      method: init.method ?? (init.json === undefined ? 'GET' : 'POST'),
+      redirect: 'error',
+      ...init.signal === undefined ? {} : { signal: init.signal },
+      headers: {
+        ...attributionHeaders(),
+        'authorization': `Bearer ${key}`,
+        'accept': init.accept ?? 'application/json',
+        ...init.json === undefined ? {} : { 'content-type': 'application/json' },
+        ...init.headers,
+      },
+      ...init.json === undefined ? {} : { body: JSON.stringify(init.json) },
+    })
+  } catch (cause) {
+    if (init.signal?.aborted === true) throw cause
+    throw new ZeroboundsApiError(0, { message: `Could not reach the Zerobounds API at ${new URL(connection.baseURL).origin}` }, undefined, undefined, { cause })
+  }
+  if (!response.ok) throw await apiErrorOf(response)
+  return response
+}
+
+/**
+ * GET or POST a JSON endpoint.
+ * @param connection - endpoint and key resolver.
+ * @param path - endpoint path.
+ * @param init - request options.
+ * @returns the decoded JSON body.
+ */
+export async function zbJson<T>(
+  connection: ZeroboundsConnection,
+  path: string,
+  init: { method?: string; json?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {},
+): Promise<T> {
+  const response = await zbFetch(connection, path, init)
+  return await response.json() as T
+}
+
+/** `GET /usage` window fields. */
+export interface WireUsageWindow {
+  readonly limit: number | null
+  readonly used: number | null
+  readonly remaining: number | null
+  readonly percent_used: number | null
+  readonly started_at: string | null
+  readonly resets_at: string | null
+  readonly window_hours?: number
+  readonly window_days?: number
+  readonly period?: string
+}
+
+/** `GET /usage` response. */
+export interface WireUsage {
+  readonly object: 'usage'
+  readonly account: {
+    readonly set_by: string
+    readonly unlimited: boolean
+    readonly session: WireUsageWindow
+    readonly weekly: WireUsageWindow
+    readonly reset_credits: number
+  }
+  readonly api_key: WireUsageWindow | null
+}
+
+/** One banked reset. */
+export interface WireResetCredit {
+  readonly id: number
+  readonly granted_at: string
+  readonly used_at: string | null
+}
+
+/** `GET /usage/resets` response. */
+export interface WireResets {
+  readonly data: readonly WireResetCredit[]
+  readonly used: readonly WireResetCredit[]
+}
+
+/** `POST /usage/reset` response. */
+export interface WireResetResult {
+  readonly reset_id: number
+  readonly reset_credits: number
+  readonly session: { readonly used: number; readonly remaining: number | null }
+  readonly weekly: { readonly used: number; readonly remaining: number | null }
+}
+
+/** One model from `GET /models`. */
+export interface WireModel {
+  readonly id: string
+  readonly default?: boolean
+  readonly usage_weight?: number
+  readonly context_window?: number
+  readonly max_output_tokens?: number
+}
+
+/** One session from `GET /sessions`. */
+export interface WireSession {
+  readonly id: string
+  readonly title: string | null
+  readonly model: string
+  readonly calls: number
+  readonly created_at: string
+  readonly ended_at: string | null
+}

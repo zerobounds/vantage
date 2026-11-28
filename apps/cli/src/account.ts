@@ -1,0 +1,193 @@
+/**
+ * `zb login`, `zb logout` and `zb usage`: Zerobounds API-key management and a
+ * usage readout that run without booting a profile. The key is stored as the
+ * `ZEROBOUNDS_API_KEY` reference in `$DSH_HOME/.credentials.yaml` (mode 0600),
+ * where every profile's credential store resolves it. The key is never printed.
+ * @module @deepseek-ai/zb/account
+ */
+
+import { join } from 'node:path'
+import { CREDENTIALS_FILENAME, parseCredentialsDocument, writeStoredRef } from '@deepseek-ai/dsh-credentials-local'
+import { dshHomeDisplay, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import {
+  DEFAULT_BASE_URL, llmErrorOf, normalizeBaseURL, statusLine, usageReport, UsageState, zbJson, ZeroboundsApiError,
+} from '@deepseek-ai/dsh-zerobounds'
+import type { ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds'
+import { readFile } from 'node:fs/promises'
+import { browserLogin, canOpenBrowser, deviceLogin, openWithSystemBrowser, type IssuedKey } from './login.ts'
+
+const REF = 'ZEROBOUNDS_API_KEY'
+
+/** Account subcommands handled before profile parsing. */
+export const ACCOUNT_COMMANDS = ['login', 'logout', 'usage'] as const
+
+const HELP = `Usage:
+  zb login [--device] [--base-url <url>]
+                 sign in through your browser; --device (or SSH / no display) shows a code to enter at
+                 chat.zerobounds.org/connect instead
+  zb login --key [--key-stdin] [--no-verify]
+                 paste an existing API key instead (prompts without echo; --key-stdin reads stdin)
+  zb logout      remove the stored key (revoke it on the API keys page if you no longer need it)
+  zb usage [--json] [--base-url <url>]
+                 show your 5-hour, weekly and per-key usage
+
+Keys come from https://chat.zerobounds.org/keys and start with zbt_. ZEROBOUNDS_API_KEY in the
+environment works too; a stored key takes precedence. ZEROBOUNDS_BASE_URL overrides the API root.`
+
+function credentialsFile(): string {
+  return join(resolveDshHome(), CREDENTIALS_FILENAME)
+}
+
+function option(args: readonly string[], name: string): string | undefined {
+  const at = args.indexOf(name)
+  return at >= 0 ? args[at + 1] : undefined
+}
+
+function baseURL(args: readonly string[]): string {
+  return normalizeBaseURL(option(args, '--base-url') ?? process.env.ZEROBOUNDS_BASE_URL ?? DEFAULT_BASE_URL)
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/** Read one line from the terminal without echoing it. */
+async function promptHidden(question: string): Promise<string> {
+  const stdin = process.stdin
+  process.stderr.write(question)
+  stdin.setRawMode(true)
+  stdin.resume()
+  stdin.setEncoding('utf8')
+  return new Promise((resolve, reject) => {
+    let value = ''
+    const done = (error?: Error) => {
+      stdin.setRawMode(false)
+      stdin.pause()
+      stdin.removeListener('data', onData)
+      process.stderr.write('\n')
+      if (error) reject(error)
+      else resolve(value)
+    }
+    const onData = (chunk: string) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n') return done()
+        if (char === '\u0003') return done(new Error('cancelled'))
+        if (char === '\u007f' || char === '\b') value = value.slice(0, -1)
+        else if (char >= ' ') value += char
+      }
+    }
+    stdin.on('data', onData)
+  })
+}
+
+async function storedKey(): Promise<string | undefined> {
+  const file = credentialsFile()
+  let text: string
+  try { text = await readFile(file, 'utf8') } catch (_absent) { return undefined }
+  return parseCredentialsDocument(text, file).refs.get(REF)
+}
+
+async function save(key: string): Promise<boolean> {
+  return writeStoredRef(credentialsFile(), REF, key)
+}
+
+async function pasteLogin(args: readonly string[]): Promise<number> {
+  const raw = args.includes('--key-stdin')
+    ? await readStdin()
+    : process.stdin.isTTY ? await promptHidden('Zerobounds API key (input hidden): ') : await readStdin()
+  const key = raw.trim()
+  if (key.length === 0) { process.stderr.write('zb: no key given\n'); return 1 }
+  if (/\s/u.test(key)) { process.stderr.write('zb: the key contains whitespace; paste only the key\n'); return 1 }
+  if (!key.startsWith('zbt_')) process.stderr.write('zb: warning: Zerobounds keys start with zbt_; storing it anyway\n')
+  if (!args.includes('--no-verify')) {
+    const root = baseURL(args)
+    try {
+      await zbJson({ baseURL: root, apiKey: async () => key }, '/usage')
+    } catch (error) {
+      const auth = error instanceof ZeroboundsApiError && (error.status === 401 || error.status === 403)
+      process.stderr.write(`zb: ${auth ? 'the key was refused' : 'could not check the key'}: ${llmErrorOf(error).message}\n`)
+      if (auth) return 1
+      process.stderr.write('zb: storing it anyway; rerun with --no-verify to skip this check\n')
+    }
+  }
+  const replaced = await save(key)
+  process.stdout.write(`${replaced ? 'Replaced' : 'Saved'} your Zerobounds API key in ${dshHomeDisplay(resolveDshHome())}/${CREDENTIALS_FILENAME} (mode 600).\n`)
+  if (process.env[REF] !== undefined) process.stdout.write(`Note: ${REF} is also set in your environment; the stored key takes precedence.\n`)
+  return 0
+}
+
+async function login(args: readonly string[]): Promise<number> {
+  if (args.includes('--key') || args.includes('--key-stdin')) return pasteLogin(args)
+  const root = baseURL(args)
+  const io = {
+    say: (line: string) => { process.stderr.write(`${line}\n`) },
+    openBrowser: openWithSystemBrowser,
+    sleep: (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms) }),
+  }
+  let key: IssuedKey | undefined
+  try {
+    if (!args.includes('--device') && canOpenBrowser()) key = await browserLogin(root, io)
+    if (key === undefined) key = await deviceLogin(root, io)
+  } catch (error) {
+    process.stderr.write(`zb: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 1
+  }
+  const replaced = await save(key.apiKey)
+  const expires = key.expiresAt === null ? '' : ` It expires ${key.expiresAt.slice(0, 10)}.`
+  process.stdout.write(`Signed in. Created API key "${key.name}" and ${replaced ? 'replaced the' : 'saved it as your'} stored key (${dshHomeDisplay(resolveDshHome())}/${CREDENTIALS_FILENAME}, mode 600).${expires}\n`)
+  if (process.env[REF] !== undefined) process.stdout.write(`Note: ${REF} is also set in your environment; the stored key takes precedence.\n`)
+  return 0
+}
+
+async function logout(args: readonly string[]): Promise<number> {
+  const removed = await writeStoredRef(credentialsFile(), REF, undefined)
+  const keysPage = `${new URL(baseURL(args)).origin}/keys`
+  process.stdout.write(removed
+    ? `Removed the stored Zerobounds API key from this computer. The key itself still works until it expires; revoke it on the API keys page if you no longer need it: ${keysPage}\n`
+    : 'No stored Zerobounds API key.\n')
+  if (process.env[REF] !== undefined) process.stdout.write(`${REF} is still set in your environment.\n`)
+  return 0
+}
+
+async function usage(args: readonly string[]): Promise<number> {
+  const key = (await storedKey()) ?? process.env[REF]?.trim()
+  const root = baseURL(args)
+  const state = new UsageState(new URL(root).host, [80, 95])
+  if (key === undefined || key.length === 0) {
+    state.setConnection(false, new URL(root).host)
+  } else {
+    try {
+      state.applyReport(await zbJson({ baseURL: root, apiKey: async () => key }, '/usage'))
+    } catch (error) {
+      process.stderr.write(`zb: ${llmErrorOf(error).message}\n`)
+      return 1
+    }
+  }
+  const snapshot: ZeroboundsUsageSnapshot = state.snapshot()
+  if (args.includes('--json')) process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`)
+  else process.stdout.write(`${usageReport(snapshot)}\n\n${statusLine(snapshot)}\n`)
+  return snapshot.configured ? 0 : 1
+}
+
+/**
+ * Run one account subcommand.
+ * @param command - `login`, `logout` or `usage`.
+ * @param args - arguments after the subcommand.
+ * @returns the process exit code.
+ */
+export async function runAccount(command: typeof ACCOUNT_COMMANDS[number], args: readonly string[]): Promise<number> {
+  if (args.includes('-h') || args.includes('--help')) { process.stdout.write(`${HELP}\n`); return 0 }
+  try {
+    switch (command) {
+      case 'login': return await login(args)
+      case 'logout': return await logout(args)
+      case 'usage': return await usage(args)
+      default: command satisfies never; return 1
+    }
+  } catch (error) {
+    process.stderr.write(`zb: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 1
+  }
+}

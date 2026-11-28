@@ -211,6 +211,6 @@ describe('profile User-Agent suffix', () => {
       environment: createLaunchEnvironmentSnapshot([]), profile: 'my web', patchFiles: [], args: [],
       resolvedProfile: { profile, installAnchor: join(home, 'runtime/package.json') },
     })).rejects.toBe(failure)
-    expect(seen).toBe('dsh-profile/my%20web')
+    expect(seen).toBe('zb-profile/my%20web')
   })
 })

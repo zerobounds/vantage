@@ -1,6 +1,6 @@
 {
-  "name": "DeepSeek Harness",
-  "short_name": "DSH",
+  "name": "Zerobounds Harness",
+  "short_name": "Zerobounds",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -1,77 +1,49 @@
-# DeepSeek Harness
+# Zerobounds Harness
 
-English | [中文](README.zh.md)
+Zerobounds Harness (`zb`) is an agent harness for the [Zerobounds](https://chat.zerobounds.org) models.
 
-DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek AI](https://deepseek.com).
+Based on DeepSeek Harness (MIT), © DeepSeek. See [NOTICE](NOTICE) and [LICENSE](LICENSE). Forked from upstream commit `4b399c39a6d1479cd84ca591b4d7c88e24d38a96` (0.2.3-alpha.2).
 
-It is built on an **everything-is-a-plugin** architecture and powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512).
-
-Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
-
-## Developer preview
-
-DeepSeek Harness is in _developer preview_ and iterating rapidly. **THERE WILL BE COMPATIBILITY-BREAKING CHANGES.**
-
-Review the [safety notice](SAFETY.md) before running the project.
-
-## Run
-
-### Run from `npm`
-
-Install `Node.js`, then run:
+## Install and run from source
 
 ```sh
-npx @deepseek-ai/dsh web
-```
-
-The command starts the Web UI at `http://127.0.0.1:3080` by default and opens it in the default browser for a local launch. An SSH launch only prints the host URL because the SSH client or editor owns the local forwarded address. Pass `--no-open` to run the server without opening a browser. See [Web UI guide](docs/user/guide/index.md).
-
-### Run from source
-
-To run from a repository checkout:
-
-```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
-pnpm install
+pnpm install          # uses pnpm-lock.yaml
 pnpm run build
-pnpm dsh web
+pnpm zb login         # sign in through your browser (or: --device, --key)
+pnpm zb web           # Web UI at http://127.0.0.1:3080
+pnpm zb headless "summarize this repository"
 ```
 
-`pnpm run build` prepares the repository artifacts. `pnpm dsh web` uses those built artifacts without rebuilding.
+`node apps/cli/lib/bin.js` is the same CLI without pnpm; link it as `zb` if you like (`ln -s "$PWD/apps/cli/lib/bin.js" ~/.local/bin/zb`).
 
-## Community and support
+## Signing in
 
-- Submit feedback or bug reports through [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions).
-- Add the [`dsh-plugin`](https://github.com/topics/dsh-plugin) topic to your plugin repository for discoverability.
-- Join <a href="https://discord.gg/4MrtZUhpxg">DeepSeek Harness Discord community</a>.
+- `zb login` opens chat.zerobounds.org in your browser; approve the request and the CLI receives a new API key named "Harness on <host>" (PKCE, loopback redirect to 127.0.0.1).
+- Over SSH, without a display, or with `zb login --device`, it prints a short code to enter at chat.zerobounds.org/connect and waits.
+- `zb login --key` pastes an existing key (input hidden; `--key-stdin` reads it from stdin). `ZEROBOUNDS_API_KEY` in the environment also works.
+- The key is stored as `ZEROBOUNDS_API_KEY` in `~/.zerobounds/.credentials.yaml` (mode 600) and is never printed. `zb logout` removes it; revoke the key itself on the API keys page.
+- `ZEROBOUNDS_BASE_URL` overrides `https://chat.zerobounds.org/api/v1`. `DSH_HOME` overrides `~/.zerobounds`.
 
-## Contributing
+## Usage and limits
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+- The Web UI shows `zb · 5h 41% (4h 38m) · week 37% (3d 2h) · key 26%` under the composer; it turns amber at 80% and red at 95%, with a notice when you cross each.
+- `/usage` in a session prints the full report; `/usage-reset` lists banked resets and `/usage-reset confirm` spends one.
+- `zb headless` prints per-turn tokens and the status line on stderr after each turn.
+- `zb usage` prints the report without starting a session.
+- `/zb-sessions` lists your API sessions; `/zb-rate up|down [comment]` rates the conversation and closes its API session.
 
-## Development
+## Privacy
 
-Start with the [development guide](docs/development.md) and [architecture documentation](docs/architecture.md).
+No telemetry, update checks, DeepSeek account, or DeepSeek web search are enabled. Model requests go only to the Zerobounds API. `web_fetch` fetches the pages the model asks for directly.
 
-`pnpm run dev:web` builds, serves, and rebuilds client bundles on source edits in one terminal, and `make help` lists the matching Make targets for Web and Desktop; the guide's application commands section owns the full table.
+## Testing without the real API
 
-For agents, follow [AGENTS.md](AGENTS.md).
+`tools/zerobounds-mock/server.mjs` is a local mock of the Zerobounds API (models, streaming chat with tool calls and reasoning, usage, resets, sessions, sign-in, and 401/429/503 cases).
 
-## Citation
-
-```bibtex
-@misc{deepseek-harness2026,
-  title={DeepSeek Harness: Everything is a Plugin},
-  author={DeepSeek-AI},
-  year={2026},
-  publisher={GitHub},
-  howpublished={\url{https://github.com/deepseek-ai/deepseek-harness}},
-}
+```sh
+node tools/zerobounds-mock/e2e.mjs          # CLI + headless end to end (run inside `unshare -rn` for no network)
+node tools/zerobounds-mock/web-smoke.mjs    # Web UI in headless Chromium
+pnpm exec vitest run packages/zerobounds apps/cli/tests/login.spec.ts
 ```
 
-## License
-
-[MIT](LICENSE)
-
-Third-party dependencies and their licenses are disclosed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The upstream developer documentation under `docs/` still describes DeepSeek Harness.

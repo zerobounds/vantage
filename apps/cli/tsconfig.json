@@ -9,6 +9,12 @@
   ],
   "references": [
     {
+      "path": "../../packages/zerobounds/zerobounds"
+    },
+    {
+      "path": "../../packages/credentials/credentials-local"
+    },
+    {
       "path": "../../vendor/cordis"
     },
     {

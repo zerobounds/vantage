@@ -44,3 +44,9 @@
 
 - id: deepseek-account
   disabled: true
+
+# Zerobounds: per-turn token counts, the usage status line and 80%/95%
+# warnings go to stderr after each turn; stdout keeps only the answer.
+- id: zerobounds
+  config:
+    statusLine: stderr

@@ -248,7 +248,7 @@ export class McpOAuthAuthorization {
       const issuerKey = (issuer: string) => this.credentials.clientKey(serverUrl, issuer, redirectUri)
       const provider: OAuthClientProvider = {
         redirectUrl: redirectUri,
-        clientMetadata: { client_name: 'DeepSeek Harness', redirect_uris: [redirectUri],
+        clientMetadata: { client_name: 'Zerobounds Harness', redirect_uris: [redirectUri],
           grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none',
           ...this.config.oauth.scope === undefined ? {} : { scope: this.config.oauth.scope },
         },

@@ -1,18 +1,15 @@
 {
-  "name": "@deepseek-ai/dsh",
-  "description": "dsh CLI: profile launch, plugin management, and configuration inspection",
+  "name": "@zerobounds/zb",
+  "description": "zb: the Zerobounds Harness CLI (based on DeepSeek Harness): profile launch, sign-in, usage, plugin management, and configuration inspection",
   "version": "0.2.3-alpha.2",
-  "publishConfig": {
-    "access": "public"
-  },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "url": "git+https://chat.zerobounds.org/harness.git",
     "directory": "apps/cli"
   },
   "type": "module",
   "bin": {
-    "dsh": "lib/bin.js"
+    "zb": "lib/bin.js"
   },
   "files": [
     "lib/*.js",
@@ -120,7 +117,9 @@
     "@deepseek-ai/dsh-timeline": "workspace:*",
     "@deepseek-ai/dsh-experimental-plugin-market-bundle": "workspace:*",
     "@deepseek-ai/dsh-experimental-forge-bundle": "workspace:*",
-    "@deepseek-ai/dsh-deepseek-chat-import": "workspace:*"
+    "@deepseek-ai/dsh-deepseek-chat-import": "workspace:*",
+    "@deepseek-ai/dsh-zerobounds": "workspace:*",
+    "@deepseek-ai/dsh-credentials-local": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-brand": "workspace:*",
@@ -137,7 +136,6 @@
     "@deepseek-ai/dsh-agent-loop-testkit": "workspace:*",
     "@deepseek-ai/dsh-attachment-local": "workspace:*",
     "@deepseek-ai/dsh-bash-local": "workspace:*",
-    "@deepseek-ai/dsh-credentials-local": "workspace:*",
     "@deepseek-ai/dsh-deepseek-llm-api-extensions": "workspace:*",
     "@deepseek-ai/dsh-agent-team": "workspace:*",
     "@deepseek-ai/dsh-tool-agent-team": "workspace:*",
@@ -189,5 +187,6 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
-  }
+  },
+  "private": true
 }

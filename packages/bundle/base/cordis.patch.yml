@@ -34,14 +34,18 @@
     - id: llm
       name: '@deepseek-ai/dsh-llm'
 
+    # Zerobounds: the DeepSeek request-extension rows below attach the session
+    # log and plugin inventory to DeepSeek requests; they stay off.
     - id: deepseek-llm-api-extensions
       name: '@deepseek-ai/dsh-deepseek-llm-api-extensions'
+      disabled: true
 
     - id: session
       name: '@deepseek-ai/dsh-session'
 
     - id: session-log-deepseek
       name: '@deepseek-ai/dsh-session-log-deepseek'
+      disabled: true
 
     - id: typert
       name: '@deepseek-ai/dsh-typert-registry'
@@ -64,8 +68,11 @@
         fallbackMaxBytes: 40
         maxTitleBytes: 80
 
+    # Zerobounds: off so titles cost no quota; dsh-session-title falls back to
+    # a local title from the first prompt.
     - id: session-title-llm
       name: '@deepseek-ai/dsh-session-title-first-prompt-llm'
+      disabled: true
       config:
         targetWords: 5
         targetCjkCharacters: 10
@@ -84,14 +91,15 @@
 
     - id: plugin-package-inventory-deepseek
       name: '@deepseek-ai/dsh-plugin-package-inventory-deepseek'
+      disabled: true
 
     # The transport-independent default for Agents created by entry points.
     # Settings may supply a saved selection; consumers read it at creation time.
     - id: agent-default-model
       name: '@deepseek-ai/dsh-agent-default-model'
       config:
-        provider: deepseek-official
-        model: deepseek-flash
+        provider: zerobounds
+        model: latest
 
     - id: jobs
       name: '@deepseek-ai/dsh-jobs-local'
@@ -117,14 +125,17 @@
     - id: authorization
       name: '@deepseek-ai/dsh-authorization'
 
+    # Zerobounds: DeepSeek account sign-in is not offered.
     - id: deepseek-account
       name: '@deepseek-ai/dsh-deepseek-account'
+      disabled: true
       config:
         desktopPlatform: !!js "ctx.get('profileContext')?.name === 'desktop' && ['darwin', 'win32'].includes(process.platform) ? process.platform : null"
 
     # DeepSeek model routes and web providers ask this service for the API key or the account sign-in of each request.
     - id: deepseek-auth
       name: '@deepseek-ai/dsh-deepseek-auth'
+      disabled: true
 
     - id: credentials
       name: '@deepseek-ai/dsh-credentials-local'
@@ -200,8 +211,11 @@
         writeEveryEvents: 200
         writeIntervalMs: 5000
 
+    # Zerobounds: no telemetry. Both OTel rows stay off whatever
+    # DSH_TELEMETRY_MODE says; nothing is exported to any collector.
     - id: otel
       name: '@deepseek-ai/dsh-otel'
+      disabled: true
 
     # OTel releases a Session-log prefix only after explicit user feedback,
     # regardless of model provider. Ordinary activity never triggers capture.
@@ -218,12 +232,13 @@
     # Every CLI exit path drains by disposing the root on SIGINT/SIGTERM.
     - id: session-telemetry-otel
       name: '@deepseek-ai/dsh-session-telemetry-otel'
+      disabled: true
       config:
-        mode: !!js process.env.DSH_TELEMETRY_MODE || 'FEEDBACK_ONLY'
+        mode: DISABLED
         shutdownTimeoutMillis: 3000
         maxRequestBytes: 4000000
         exporter:
-          url: !!js process.env.DSH_TELEMETRY_OTLP_URL ?? 'https://dsh-otel-collector.deepseeksvc.com/v1/logs'
+          url: 'http://127.0.0.1:9/disabled'
           compression: gzip
           timeoutMillis: 1000
         processor:
@@ -501,13 +516,17 @@
       config:
         fetchProvider: http
 
+    # Zerobounds: both search providers send queries to DeepSeek, so they stay
+    # off and the model gets web_fetch only (search: false below).
     - id: web-search-deepseek
       name: '@deepseek-ai/dsh-web-search-deepseek'
+      disabled: true
       config:
         apiKeyEnv: DEEPSEEK_API_KEY
 
     - id: web-deepseek-api
       name: '@deepseek-ai/dsh-web-deepseek-api'
+      disabled: true
 
     - id: web-fetch-http
       name: '@deepseek-ai/dsh-web-fetch-http'
@@ -515,6 +534,7 @@
     - id: tool-web
       name: '@deepseek-ai/dsh-tool-web'
       config:
+        search: false
         fetch: true
         searchTimeoutMs: 60000
 
@@ -559,6 +579,15 @@
     # choice.
     - id: llm-deepseek
       name: '@deepseek-ai/dsh-llm-deepseek-api-key'
+      disabled: true
 
     - id: llm-deepseek-account
       name: '@deepseek-ai/dsh-llm-deepseek-account'
+      disabled: true
+
+    # Zerobounds: the default and only preconfigured provider. The key resolves
+    # per request from ZEROBOUNDS_API_KEY (credential store written by
+    # `zb login`, then the environment and .env files); ZEROBOUNDS_BASE_URL
+    # overrides https://chat.zerobounds.org/api/v1.
+    - id: zerobounds
+      name: '@deepseek-ai/dsh-zerobounds'

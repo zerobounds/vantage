@@ -98,6 +98,9 @@
       "path": "../../feedback/command-feedback"
     },
     {
+      "path": "../../zerobounds/zerobounds"
+    },
+    {
       "path": "../terminal-controller/tsconfig.client.json"
     },
     {

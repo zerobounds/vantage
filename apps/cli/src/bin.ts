@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Command-line entry for dsh.
- * @module @deepseek-ai/dsh/bin
+ * Command-line entry for zb (Zerobounds Harness, based on DeepSeek Harness).
+ * @module @zerobounds/zb/bin
  */
 
 /* v8 ignore file -- built-bin acceptance exercises this self-executing dispatch. */
@@ -19,13 +19,19 @@ export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
 }
 
 /**
- * Run the public dsh command-line interface.
+ * Run the public zb command-line interface.
  * @param options - Package runtime and Desktop profile access supplied by the installation.
  * @returns a promise that settles when the selected command mode finishes.
  */
 export async function runCli(options: RunCliOptions = {}): Promise<void> {
   const version = getDshRuntimeVersion()
   const { manageDesktopProfile, ...profileOptions } = options
+  const [command, ...rest] = process.argv.slice(2)
+  const { ACCOUNT_COMMANDS } = await import('./account.ts')
+  if ((ACCOUNT_COMMANDS as readonly string[]).includes(command ?? '')) {
+    const { runAccount } = await import('./account.ts')
+    process.exit(await runAccount(command as typeof ACCOUNT_COMMANDS[number], rest))
+  }
   const invocation = parseDshArgs(process.argv.slice(2), version, manageDesktopProfile)
 
   switch (invocation.mode) {
@@ -33,7 +39,7 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
       const { runProfile } = await import('./profile-boot.ts')
       try {
         await runProfile({
-          environment: loadLayeredEnv('dsh'),
+          environment: loadLayeredEnv('zb'),
           profile: invocation.profile,
           fromDefaultProfile: invocation.fromDefaultProfile,
           patchFiles: invocation.patches,
@@ -69,7 +75,7 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     }
     default:
       invocation satisfies never
-      throw new Error(`dsh: unhandled invocation mode ${JSON.stringify(invocation)}`)
+      throw new Error(`zb: unhandled invocation mode ${JSON.stringify(invocation)}`)
   }
 }
 

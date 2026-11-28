@@ -661,7 +661,7 @@ export class HarnessSdkJsonRpcServer {
       case 'shutdown':
         return this.shutdown()
       default:
-        throw new Error(`unknown DeepSeek Harness SDK runtime method: ${method}`)
+        throw new Error(`unknown Zerobounds Harness SDK runtime method: ${method}`)
     }
   }
 

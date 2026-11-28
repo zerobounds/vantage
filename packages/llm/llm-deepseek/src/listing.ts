@@ -1,7 +1,10 @@
 /** DeepSeek `GET /models` listing: one authenticated request and per-entry decoding. */
-import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmModelBadge, LlmModelBadgeTone, ModelModality } from '@deepseek-ai/dsh-llm'
 import { timeoutOf } from '@deepseek-ai/dsh-timeout'
+
+/** Key DeepSeek's model listing uses for this client family; independent of the fork's User-Agent product. */
+const LISTING_CLIENT_KEY = 'deepseek-harness'
 
 const LISTED_MODALITIES = ['text', 'image'] as const satisfies readonly ModelModality[]
 const BADGE_TONES = ['neutral', 'info', 'success', 'warning'] as const satisfies readonly LlmModelBadgeTone[]
@@ -61,12 +64,12 @@ export interface ListingEntry {
   readonly id: string
   /** Display name, when the entry declares a non-empty one. */
   readonly name?: string
-  /** Requirement declared under `client_requirements[APP_IDENTITY.product]`. */
+  /** Requirement declared under `client_requirements[LISTING_CLIENT_KEY]`. */
   readonly requirement: ClientRequirement
   /** Declared capabilities. */
   readonly capabilities: ListedCapabilities
   /**
-   * Selector badge declared under `client_metadata[APP_IDENTITY.product].badge`; absent when the
+   * Selector badge declared under `client_metadata[LISTING_CLIENT_KEY].badge`; absent when the
    * entry declares none, and never a reason to hide the entry.
    */
   readonly badge?: ListedBadge
@@ -104,7 +107,7 @@ function requirementOf(entry: Fields): ClientRequirement {
   if (entry.client_requirements === undefined) return { kind: 'none' }
   const requirements = fieldsOf(entry.client_requirements)
   if (requirements === undefined) return { kind: 'invalid' }
-  const declared = requirements[APP_IDENTITY.product]
+  const declared = requirements[LISTING_CLIENT_KEY]
   if (declared === undefined) return { kind: 'none' }
   const own = fieldsOf(declared)
   if (own === undefined) return { kind: 'invalid' }
@@ -140,7 +143,7 @@ function localizedBadgeText(value: unknown): LlmModelBadge['text'] | undefined {
 }
 
 /** This client's entry in a listing entry's `client_metadata`, as diagnostics name it. */
-const OWN_METADATA = `client_metadata["${APP_IDENTITY.product}"]`
+const OWN_METADATA = `client_metadata["${LISTING_CLIENT_KEY}"]`
 
 /** An optional object field: `undefined` when absent or `null`, `false` when it is not an object. */
 function optionalFields(value: unknown): Fields | undefined | false {
@@ -151,7 +154,7 @@ function badgeOf(entry: Fields): ListedBadge | undefined {
   // `null` at any level declares no badge, like an absent field; this build ships none to fall back on.
   const metadata = optionalFields(entry.client_metadata)
   if (metadata === false) return { kind: 'invalid', reason: 'client_metadata is not an object' }
-  const own = optionalFields(metadata?.[APP_IDENTITY.product])
+  const own = optionalFields(metadata?.[LISTING_CLIENT_KEY])
   if (own === false) return { kind: 'invalid', reason: `${OWN_METADATA} is not an object` }
   const declared = optionalFields(own?.badge)
   if (declared === false) return { kind: 'invalid', reason: `${OWN_METADATA}.badge is not an object` }
@@ -175,7 +178,7 @@ function capabilitiesOf(entry: Fields): ListedCapabilities {
   const outputs = entry.output_modalities === undefined ? ['text'] : knownModalities(entry.output_modalities)
   if (outputs?.includes('text') !== true) return { usable: false, reason: 'declares no text output' }
   const inputs = entry.input_modalities === undefined ? ['text' as const] : knownModalities(entry.input_modalities)
-  if (inputs === undefined || inputs.length === 0) return { usable: false, reason: 'declares no input modality DeepSeek Harness supports' }
+  if (inputs === undefined || inputs.length === 0) return { usable: false, reason: 'declares no input modality Zerobounds Harness supports' }
   const contextWindow = capacity(entry.context_window)
   const maxOutputTokens = capacity(entry.max_output_tokens)
   if (contextWindow === false || maxOutputTokens === false) {

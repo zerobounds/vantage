@@ -928,3 +928,31 @@ export class LocalCredentialProvider extends CredentialProvider {
 }
 
 export default LocalCredentialProvider
+
+/**
+ * Set or delete one reference in a credentials document without a running
+ * store, for command-line sign-in (`zb login` / `zb logout`). Takes the same
+ * writer lock, refuses a document the store could not parse, keeps comments
+ * and untouched entries, and writes the file with mode 0600 (directory 0700).
+ * The value is never echoed in errors.
+ * @param filename - absolute path of the credentials document.
+ * @param ref - the reference to write, e.g. `ZEROBOUNDS_API_KEY`.
+ * @param value - the new value, or `undefined` to delete the entry.
+ * @returns whether an existing entry was replaced or deleted.
+ */
+export async function writeStoredRef(filename: string, ref: string, value: string | undefined): Promise<boolean> {
+  const name = credentialRef(ref)
+  if (value !== undefined && value.length === 0) throw new Error(`credentials-local: an empty value cannot be stored for ${name}`)
+  await mkdir(dirname(filename), { recursive: true, mode: 0o700 })
+  return withFileLock(filename, async () => {
+    let text: string | undefined
+    try { text = await readFile(filename, 'utf8') } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      text = undefined
+    }
+    const existing = text === undefined ? false : parseCredentialsDocument(text, filename).refs.has(name)
+    if (value === undefined && !existing) return false
+    await writeFileAtomic(filename, renderRef(text, name, value), { mode: 0o600, dirMode: 0o700 })
+    return existing
+  }, { waitMs: DOCUMENT_LOCK_WAIT_MS })
+}

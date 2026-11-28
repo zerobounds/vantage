@@ -143,11 +143,15 @@
 
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.
+    # Zerobounds: the DeepSeek account pages and harness.deepseek.com
+    # notifications stay off; the Zerobounds key comes from `zb login`.
     - id: ui-settings-account
       name: '@deepseek-ai/dsh-client-ui-settings-account'
+      disabled: true
 
     - id: ui-account-notifications
       name: '@deepseek-ai/dsh-client-ui-account-notifications'
+      disabled: true
 
     - id: settings-controller
       name: '@deepseek-ai/dsh-api-settings-controller'
@@ -360,8 +364,12 @@
     # Plugin management: the sidebar Plugins page installs, enables, disables,
     # and removes the profile's bundles through the `pluginManager` Remote.
     # Without a profile-backed Host it reports itself unavailable.
+    # Zerobounds: no background npm registry pings; installs still reach the
+    # registry when the user installs a plugin.
     - id: ui-plugin-manager
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
+      config:
+        registryProbeEnabled: false
 
     # Connector account sections on the Plugins page; CLI app plugins and MCP
     # connectors register their accounts with `ctx.connectorAccounts`.
@@ -383,6 +391,10 @@
     # Official occupants for the sidebar brand slots and the home whale frame layer.
     - id: ui-brand-official
       name: '@deepseek-ai/dsh-client-ui-brand-official'
+
+    # Zerobounds usage pill in the composer dock (5-hour and weekly usage, warnings).
+    - id: ui-zerobounds
+      name: '@deepseek-ai/dsh-client-ui-zerobounds'
 
     - id: ui-attachment
       name: '@deepseek-ai/dsh-client-ui-attachment'

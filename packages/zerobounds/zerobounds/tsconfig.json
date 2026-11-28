@@ -1,0 +1,25 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    { "path": "../../../vendor/cosmokit" },
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../util/brand" },
+    { "path": "../../util/atomic-write" },
+    { "path": "../../util/home-paths" },
+    { "path": "../../util/launch-environment" },
+    { "path": "../../credentials/credentials" },
+    { "path": "../../credentials/credentials-local" },
+    { "path": "../../interaction/commands" },
+    { "path": "../../core/session" },
+    { "path": "../../llm/llm" },
+    { "path": "../../typert/protocol" }
+  ]
+}

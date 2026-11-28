@@ -1,0 +1,12 @@
+Zerobounds Harness
+Based on DeepSeek Harness (MIT), © DeepSeek.
+
+This product is a modified fork of DeepSeek Harness
+(https://github.com/deepseek-ai/deepseek-harness), forked at upstream commit
+4b399c39a6d1479cd84ca591b4d7c88e24d38a96 (release 0.2.3-alpha.2, 2026-11-22).
+The original MIT license and DeepSeek's copyright notice are kept in LICENSE
+and apply to the upstream code. "DeepSeek" and "DeepSeek Harness" are
+trademarks of DeepSeek; this fork is not affiliated with or endorsed by
+DeepSeek, and it does not use DeepSeek's logos.
+
+Third-party dependencies and their licenses are listed in THIRD_PARTY_NOTICES.md.
