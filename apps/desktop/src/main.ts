@@ -43,7 +43,7 @@ import { desktopUpdateChannel } from './update-channel.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
-import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
+import { applicationRequestHeaders, createApplicationNonce, serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
@@ -207,7 +207,6 @@ protocol.registerSchemesAsPrivileged([{
     standard: true,
     secure: true,
     supportFetchAPI: true,
-    corsEnabled: true,
     stream: true,
     codeCache: true,
   },
@@ -835,6 +834,8 @@ async function main(): Promise<void> {
     window.once('closed', () => { resolve() })
   })
 
+  // Proves to forwardWebRequest that the application document, not another frame in its window, sent a request.
+  const applicationNonce = createApplicationNonce()
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url)
     // Shell-owned documents live in the application bundle and never pass through the Host.
@@ -848,7 +849,7 @@ async function main(): Promise<void> {
       if (backend.host === undefined || hostUrl === undefined || hostCookie === undefined) {
         return Promise.resolve(new Response(null, { status: 503 }))
       }
-      return forwardWebRequest(request, hostUrl, hostCookie)
+      return forwardWebRequest(request, hostUrl, hostCookie, applicationNonce)
     }
     return Promise.resolve(new Response(null, { status: 404 }))
   })
@@ -884,7 +885,12 @@ async function main(): Promise<void> {
     return browserGuests.release(event.sender, lease)
   })
 
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
+  // One listener per session event: Electron keeps only the last one registered.
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${SCHEME}://app/*`, 'ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
+    if (details.url.startsWith(`${SCHEME}:`)) {
+      callback({ requestHeaders: applicationRequestHeaders(details, applicationNonce) })
+      return
+    }
     if (hostUrl === undefined || hostCookie === undefined || details.webContentsId !== mainWindow?.webContents.id) {
       callback({})
       return

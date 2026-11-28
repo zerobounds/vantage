@@ -157,6 +157,36 @@ try {
   await main.waitForFunction(() => document.querySelector('[data-zerobounds-launcher]')?.textContent?.includes('Mock User'), null, { timeout: 30_000 }).catch(() => {})
   const accountText = await launcher.innerText({ timeout: 30_000 }).catch(() => '')
   check('sidebar launcher shows the signed-in user from /me', /Mock User/u.test(accountText) && /mock\.user@example\.com/u.test(accountText), accountText.replace(/\s+/gu, ' '))
+  // Another frame in the workspace window (the interactive HTML preview is a sandboxed blob iframe) must not reach
+  // the Host API as the owner; the application document itself still does.
+  const own = await main.evaluate(() => fetch('api/zerobounds/snapshot', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId: 'smoke', method: 'zerobounds/snapshot', payload: { args: {} } }) }).then(r => r.status, () => 0))
+  const isolation = await main.evaluate(async () => {
+    const body = JSON.stringify({ type: 'client-request', rpcId: 'smoke', method: 'zerobounds/snapshot', payload: { args: {} } })
+    const attack = `<script>(async()=>{const o='${location.origin}/api/zerobounds/';const r={};
+      for(const [k,init] of [['cors',{method:'POST',headers:{'content-type':'application/json'},body:${JSON.stringify(body)}}],['signOut',{method:'POST',mode:'no-cors',body:${JSON.stringify(body.replace('snapshot', 'signOut'))}}],['get',{}]]){
+        try{const x=await fetch(o+k.replace('cors','snapshot').replace('get','snapshot'),init);r[k]=x.type==='opaque'?'opaque':x.status}catch(e){r[k]='blocked'}}
+      parent.postMessage({zbFrameIsolation:r},'*')})()<\/script>`
+    const frame = document.createElement('iframe')
+    frame.sandbox = 'allow-scripts'
+    frame.style.display = 'none'
+    const result = new Promise(resolve => {
+      addEventListener('message', function on(event) { if (event.data?.zbFrameIsolation) { removeEventListener('message', on); resolve(event.data.zbFrameIsolation) } })
+      setTimeout(() => resolve({ timeout: true }), 10_000)
+    })
+    frame.src = URL.createObjectURL(new Blob([attack], { type: 'text/html' }))
+    document.body.append(frame)
+    const framed = await result
+    frame.remove()
+    return { framed }
+  })
+  check('the application document reaches the Host API', own === 200, `status ${own}`)
+  await main.waitForTimeout(1500)
+  const keptKey = readFileSync(join(home, '.credentials.yaml'), 'utf8').includes('ZEROBOUNDS_API_KEY')
+  check('a sandboxed frame cannot sign the owner out with a simple request', keptKey)
+  // `blocked` (no CORS read) or 403 (no launch nonce); a readable 200 would be the owner's answer.
+  check('a sandboxed frame in the workspace window cannot call the Host API', !isolation.framed.timeout
+    && ['blocked', 403].includes(isolation.framed.cors) && ['blocked', 403].includes(isolation.framed.get), JSON.stringify(isolation.framed))
   const rendererText = await main.evaluate(() => document.documentElement.outerHTML)
   check('the API key never reaches the renderer', storedKey !== undefined && !rendererText.includes(storedKey))
   await main.waitForTimeout(500)

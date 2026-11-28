@@ -2,7 +2,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { forwardWebRequest, removeLegacyHostCookies, serveWebDocument } from '../src/web-document.ts'
+import {
+  APPLICATION_NONCE_HEADER, applicationRequestHeaders, forwardWebRequest, isApplicationInitiated, removeLegacyHostCookies, serveWebDocument,
+} from '../src/web-document.ts'
+
+const NONCE = 'launch-nonce'
+/** A request the main process marked as sent by the application document. */
+function appRequest(url: string, init: RequestInit = {}): Request {
+  const headers = new Headers(init.headers)
+  headers.set(APPLICATION_NONCE_HEADER, NONCE)
+  return new Request(url, { ...init, headers })
+}
 
 const roots: string[] = []
 afterEach(async () => {
@@ -33,13 +43,13 @@ it('forwards upload bytes and cancellation with Host credentials while keeping t
   vi.stubGlobal('fetch', fetch)
   const request = new Request('dsh-app://app/api/upload?name=file', {
     method: 'POST', body: 'upload bytes',
-    headers: { origin: 'dsh-app://app', cookie: 'untrusted', host: 'untrusted', 'sec-fetch-site': 'cross-site', accept: 'text/plain' },
+    headers: { origin: 'dsh-app://app', cookie: 'untrusted', host: 'untrusted', 'sec-fetch-site': 'cross-site', accept: 'text/plain', [APPLICATION_NONCE_HEADER]: NONCE },
   })
-  const response = await forwardWebRequest(request, 'http://127.0.0.1:1234/', 'dsh-desktop-session=owned')
+  const response = await forwardWebRequest(request, 'http://127.0.0.1:1234/', 'dsh-desktop-session=owned', NONCE)
   const [target, init] = fetch.mock.calls[0] as [URL, RequestInit]
   expect(target.href).toBe('http://127.0.0.1:1234/api/upload?name=file')
   expect(new Headers(init.headers).get('cookie')).toBe('dsh-desktop-session=owned')
-  for (const name of ['origin', 'host', 'sec-fetch-site']) expect(new Headers(init.headers).get(name)).toBeNull()
+  for (const name of ['origin', 'host', 'sec-fetch-site', APPLICATION_NONCE_HEADER]) expect(new Headers(init.headers).get(name)).toBeNull()
   expect(new Headers(init.headers).get('accept')).toBe('text/plain')
   expect(request.headers.get('cookie')).toBe('untrusted')
   expect(init.signal).toBe(request.signal)
@@ -55,7 +65,7 @@ it('drops connection-level headers the Host wrote for its own transport', async 
     'content-type': 'text/plain', 'cache-control': 'no-cache', etag: '"1"',
   } }))
   vi.stubGlobal('fetch', fetch)
-  const response = await forwardWebRequest(new Request('dsh-app://app/api/read'), 'http://127.0.0.1:1234/', 'session=owned')
+  const response = await forwardWebRequest(appRequest('dsh-app://app/api/read'), 'http://127.0.0.1:1234/', 'session=owned', NONCE)
   for (const name of ['transfer-encoding', 'connection', 'keep-alive', 'trailer', 'te']) expect(response.headers.get(name)).toBeNull()
   expect(response.headers.get('content-type')).toBe('text/plain')
   expect(response.headers.get('cache-control')).toBe('no-cache')
@@ -66,20 +76,52 @@ it('replaces the immutable cache header of plugin bundles with no-store and leav
   const immutable = 'public, max-age=31536000, immutable'
   const fetch = vi.fn().mockImplementation(async () => new Response('js', { headers: { 'cache-control': immutable } }))
   vi.stubGlobal('fetch', fetch)
-  const bundle = await forwardWebRequest(new Request('dsh-app://app/plugins/??a/client.js&rev=1'), 'http://127.0.0.1:1234/', 'c')
+  const bundle = await forwardWebRequest(appRequest('dsh-app://app/plugins/??a/client.js&rev=1'), 'http://127.0.0.1:1234/', 'c', NONCE)
   expect(bundle.headers.get('cache-control')).toBe('no-store')
-  const chunk = await forwardWebRequest(new Request('dsh-app://app/plugins/a/client.x.js?rev=1'), 'http://127.0.0.1:1234/', 'c')
+  const chunk = await forwardWebRequest(appRequest('dsh-app://app/plugins/a/client.x.js?rev=1'), 'http://127.0.0.1:1234/', 'c', NONCE)
   expect(chunk.headers.get('cache-control')).toBe('no-store')
-  const asset = await forwardWebRequest(new Request('dsh-app://app/api/plugins/list'), 'http://127.0.0.1:1234/', 'c')
+  const asset = await forwardWebRequest(appRequest('dsh-app://app/api/plugins/list'), 'http://127.0.0.1:1234/', 'c', NONCE)
   expect(asset.headers.get('cache-control')).toBe(immutable)
 })
 
 it('refuses another page origin without forwarding its request', async () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
-  const response = await forwardWebRequest(new Request('dsh-app://app/api/read', { headers: { origin: 'https://other.example' } }), 'http://127.0.0.1:1234/', 'session=owned')
+  const response = await forwardWebRequest(appRequest('dsh-app://app/api/read', { headers: { origin: 'https://other.example' } }), 'http://127.0.0.1:1234/', 'session=owned', NONCE)
   expect(response.status).toBe(403)
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('refuses a request without this launch nonce before it reaches the Host', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const host = 'http://127.0.0.1:1234/'
+  for (const request of [
+    new Request('dsh-app://app/api/zerobounds/signOut', { method: 'POST', body: '{}' }),
+    new Request('dsh-app://app/api/read', { headers: { [APPLICATION_NONCE_HEADER]: 'guessed-nonce' } }),
+    new Request('dsh-app://app/api/read', { headers: { [APPLICATION_NONCE_HEADER]: `${NONCE}x` } }),
+    new Request('dsh-app://app/plugins/a/client.js'),
+  ]) expect((await forwardWebRequest(request, host, 'session=owned', NONCE)).status).toBe(403)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('adds the nonce only to requests the application document or its workers start', () => {
+  const requestHeaders = { accept: '*/*', [APPLICATION_NONCE_HEADER.toUpperCase()]: 'forged' }
+  const app = { origin: 'dsh-app://app' }
+  // Main frame and a worker it created (worker requests carry no frame).
+  expect(applicationRequestHeaders({ initiatorOrigin: 'dsh-app://app', frame: app, requestHeaders }, NONCE))
+    .toEqual({ accept: '*/*', [APPLICATION_NONCE_HEADER]: NONCE })
+  expect(isApplicationInitiated({ initiatorOrigin: 'dsh-app://app', frame: null })).toBe(true)
+  // The interactive HTML preview is an opaque sandboxed frame; its workers are opaque too.
+  for (const details of [
+    { initiatorOrigin: 'null', frame: { origin: 'null' } },
+    { initiatorOrigin: 'null', frame: null },
+    { initiatorOrigin: 'dsh-app://app', frame: { origin: 'null' } },
+    { initiatorOrigin: 'https://page.example', frame: { origin: 'https://page.example' } },
+    { frame: app },
+  ]) expect(applicationRequestHeaders({ ...details, requestHeaders }, NONCE)).toEqual({ accept: '*/*' })
+  const detached = { get origin(): string { throw new Error('Render frame was disposed') } }
+  expect(isApplicationInitiated({ initiatorOrigin: 'dsh-app://app', frame: detached })).toBe(false)
 })
 
 it('removes only legacy Host authentication cookies for the Host hostname', async () => {
