@@ -46,6 +46,12 @@ export const remoteDefaultResponses: RemoteTable = {
     'account/getNotifications': ok(null),
     'account/getNotificationContent': ok(null),
     'account/reportNotificationEvent': ok(true),
+    // ui-zerobounds polls the Host usage snapshot at apply and every 15 s.
+    'zerobounds/snapshot': ok({
+      configured: false, origin: 'chat.zerobounds.org', setBy: null, unlimited: false, session: null, weekly: null, apiKey: null,
+      resetCredits: null, lastTurn: null, level: 'ok', warning: null,
+      statusLine: 'zb · not signed in (run zb login or set ZEROBOUNDS_API_KEY)', report: '', updatedAt: null, error: null,
+    }),
   },
   // Stream endpoints the roster opens later than boot; declared so a spec that forgets the script gets a stream miss.
   streams: [
