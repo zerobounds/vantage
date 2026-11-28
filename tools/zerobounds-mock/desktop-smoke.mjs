@@ -187,6 +187,12 @@ try {
   // `blocked` (no CORS read) or 403 (no launch nonce); a readable 200 would be the owner's answer.
   check('a sandboxed frame in the workspace window cannot call the Host API', !isolation.framed.timeout
     && ['blocked', 403].includes(isolation.framed.cors) && ['blocked', 403].includes(isolation.framed.get), JSON.stringify(isolation.framed))
+  // The Linux Host runs under a standalone Node, so Electron's Node mode must not reach the commands it runs.
+  const hostPids = spawnSync('pgrep', ['-f', 'dsh-desktop-host/lib/index.js'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)
+  const hostEnvironments = hostPids.map(pid => { try { return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0') } catch { return undefined } })
+    .filter(environment => environment?.includes(`DSH_HOME=${home}`))
+  check('the Host process does not carry ELECTRON_RUN_AS_NODE', hostEnvironments.length > 0
+    && hostEnvironments.every(environment => !environment.includes('ELECTRON_RUN_AS_NODE=1')), `${hostEnvironments.length} Host process(es)`)
   const rendererText = await main.evaluate(() => document.documentElement.outerHTML)
   check('the API key never reaches the renderer', storedKey !== undefined && !rendererText.includes(storedKey))
   await main.waitForTimeout(500)

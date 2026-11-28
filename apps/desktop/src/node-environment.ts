@@ -3,16 +3,22 @@
 import { delimiter } from 'node:path'
 
 /**
- * Select Electron's Node mode and the shell launcher used by package scripts.
- * @param executable - Electron executable running the application.
+ * Select Electron's Node mode and the shell launcher used by package scripts. Electron's Node mode is requested only
+ * for the Electron executable: a standalone Node (the Linux Host) gets no `ELECTRON_RUN_AS_NODE`, so the Host's
+ * own children (shell commands, other Electron applications they start) never inherit it.
+ * @param executable - Executable the child runs: Electron in Node mode, or a standalone Node.
  * @param bin - Directory containing the node shell launcher.
  * @param environment - Caller environment preserved for plugin execution.
- * @returns Environment for a Node-mode child process.
+ * @param electron - Whether `executable` is Electron; defaults to whether it is this process's own executable.
+ * @returns Environment for the child process.
  */
-export function desktopNodeEnvironment(executable: string, bin: string | undefined, environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function desktopNodeEnvironment(
+  executable: string, bin: string | undefined, environment: NodeJS.ProcessEnv, electron = executable === process.execPath,
+): NodeJS.ProcessEnv {
+  const { ELECTRON_RUN_AS_NODE: _inherited, ...rest } = environment
   return {
-    ...environment,
-    ELECTRON_RUN_AS_NODE: '1',
+    ...rest,
+    ...electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
     ...(bin === undefined ? {} : { DSH_DESKTOP_NODE_EXECUTABLE: executable, PATH: `${bin}${delimiter}${environment.PATH ?? ''}` }),
   }
 }

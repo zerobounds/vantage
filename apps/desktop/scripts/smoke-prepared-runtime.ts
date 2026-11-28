@@ -31,7 +31,7 @@ export async function smokePreparedRuntime(
     const { stdout } = await promisify(execFile)(node, [
       '--expose-internals', resolve(import.meta.dirname, '../tests/fixtures/runtime-payload-smoke.mjs'), root, resourcesRuntime,
     ], { timeout: 120_000, windowsHide: true,
-      env: desktopNodeEnvironment(node, join(resourcesRuntime, 'bin'), environment) }).catch((error: unknown) => {
+      env: desktopNodeEnvironment(node, join(resourcesRuntime, 'bin'), environment, true) }).catch((error: unknown) => {
       if (error instanceof Error) {
         if ('stdout' in error && typeof error.stdout === 'string') process.stdout.write(error.stdout)
         if ('stderr' in error && typeof error.stderr === 'string') process.stderr.write(error.stderr)
