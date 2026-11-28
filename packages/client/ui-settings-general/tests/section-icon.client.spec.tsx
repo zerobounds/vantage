@@ -47,7 +47,8 @@ it('renders a contributed section icon and restores the default after its plugin
   const c = await start()
   const plugin = c.ctx.plugin(contribution)
   await act(async () => { await plugin })
-  fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+  // The Zerobounds launcher occupies the sidebar foot and opens Settings from its menu.
+  fireEvent.click(screen.getByRole('button', { name: /^Account and settings/u }))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }))
   const row = screen.getByRole('button', { name: 'Custom' })
   const icon = screen.getByTestId('section-icon')
@@ -79,5 +80,6 @@ it('renders a contributed section icon and restores the default after its plugin
   expect(general.querySelector('svg')?.getAttribute('data-icon')).toBe(fallback)
   await act(async () => { await plugin.dispose() })
   expect(screen.queryByRole('button', { name: 'Custom' })).toBeNull()
-  expect(c.ctx.slots.entries('settings.section.icon')).toHaveLength(0)
+  // Only the Zerobounds Account page's own icon remains.
+  expect(c.ctx.slots.entries('settings.section.icon').map(entry => entry.options.id)).toEqual(['zerobounds-account'])
 }, 60_000)

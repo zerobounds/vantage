@@ -8,6 +8,13 @@
  */
 import { ok, openStream, type RemoteTable } from '@deepseek-ai/dsh-remote-mock'
 
+/** A configured key with no limits read yet: what ui-zerobounds sees on a Host with ZEROBOUNDS_API_KEY set. */
+const ZEROBOUNDS_USAGE = {
+  configured: true, origin: 'chat.zerobounds.org', siteUrl: 'https://chat.zerobounds.org', setBy: null, unlimited: false,
+  session: null, weekly: null, apiKey: null, resetCredits: null, lastTurn: null, level: 'ok', warning: null,
+  statusLine: 'zb · usage not read yet', report: '', updatedAt: null, error: null,
+}
+
 /** Default responses of the boot-time Remote endpoints; a spec loads it first and layers its own table on top. */
 export const remoteDefaultResponses: RemoteTable = {
   unary: {
@@ -46,14 +53,13 @@ export const remoteDefaultResponses: RemoteTable = {
     'account/getNotifications': ok(null),
     'account/getNotificationContent': ok(null),
     'account/reportNotificationEvent': ok(true),
-    // ui-zerobounds polls the Host usage snapshot at apply and every 15 s.
-    'zerobounds/snapshot': ok({
-      configured: false, origin: 'chat.zerobounds.org', setBy: null, unlimited: false, session: null, weekly: null, apiKey: null,
-      resetCredits: null, lastTurn: null, level: 'ok', warning: null,
-      statusLine: 'zb · not signed in (run zb login or set ZEROBOUNDS_API_KEY)', report: '', updatedAt: null, error: null,
-    }),
-    // ui-zerobounds reads the signed-in account (GET /me) at apply, on focus and every 60 s.
+    // ui-zerobounds polls the Host usage snapshot at apply and every 15 s, and re-reads it (`refresh`)
+    // when Settings > Account opens. A key is configured, so the signed-out home stays out of the way.
+    'zerobounds/snapshot': ok(ZEROBOUNDS_USAGE),
+    'zerobounds/refresh': ok(ZEROBOUNDS_USAGE),
+    // ui-zerobounds reads the signed-in account (GET /me) at apply, on focus and every 60 s; null is a pasted key.
     'zerobounds/account': ok(null),
+    'zerobounds/signInState': ok(null),
   },
   // Stream endpoints the roster opens later than boot; declared so a spec that forgets the script gets a stream miss.
   streams: [

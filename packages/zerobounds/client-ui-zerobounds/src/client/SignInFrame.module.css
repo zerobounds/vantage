@@ -1,0 +1,4 @@
+/* The Conversation body keeps its own flex layout through this wrapper. */
+.passthrough {
+  display: contents;
+}

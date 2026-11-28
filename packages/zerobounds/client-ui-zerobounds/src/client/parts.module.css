@@ -1,0 +1,122 @@
+/* Avatar and usage meters, after chat.zerobounds.org (components/usage-bars.tsx, kit Meter). */
+.avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+.meters {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.meters[data-detail='false'] {
+  gap: 10px;
+}
+
+.meter {
+  min-width: 0;
+}
+
+.meterHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.meters[data-detail='false'] .meterHead {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.meterLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.meterValue {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.meterPercent {
+  color: var(--dsw-alias-label-primary-dimmed, var(--dsw-alias-label-primary));
+  font-weight: 500;
+}
+
+.meterPercent[data-level='out'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.track {
+  display: block;
+  height: 6px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+}
+
+.meters[data-detail='false'] .track {
+  margin-top: 4px;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 45%, transparent);
+  transition: width var(--ds-transition-duration-slow, 0.3s) var(--ds-ease-in-out, ease);
+}
+
+.fill[data-level='low'] {
+  background: var(--dsw-alias-state-warn-primary);
+}
+
+.fill[data-level='out'] {
+  background: var(--dsw-alias-state-error-primary);
+}
+
+.meterDetail {
+  margin: 6px 0 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.strong {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.unlimited {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill {
+    transition: none;
+  }
+}
