@@ -241,7 +241,14 @@ export class ZeroboundsService extends TypertRemoteService {
    */
   @Remote
   async snapshot(): Promise<ZeroboundsUsageSnapshot> {
-    if (Date.now() - this.lastFetch < this.config.usageRefreshMs) return this.state.snapshot()
+    if (Date.now() - this.lastFetch < this.config.usageRefreshMs) {
+      // A key stored or removed by another path (the Desktop welcome window, `zb login` or
+      // `zb logout` elsewhere) changes who is signed in at once, not after the cache expires.
+      let key: string | undefined
+      try { key = await this.connection().apiKey() } catch (_unresolvable) { key = undefined }
+      if ((key !== undefined) === this.state.snapshot().configured) return this.state.snapshot()
+      this.accountCache = undefined
+    }
     return this.refresh()
   }
 

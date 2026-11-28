@@ -162,6 +162,16 @@ describe('pasted keys and resets from the Web UI', () => {
     expect(await zb.useReset()).toMatchObject({ ok: false, error: "You don't have any banked resets." })
   })
 
+  it('notices a key stored or removed elsewhere without waiting for the usage cache', async () => {
+    const file = join(home, CREDENTIALS_FILENAME)
+    const zb = (await service()).zerobounds
+    expect((await zb.snapshot()).configured).toBe(false)
+    await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', PASTED)
+    expect((await zb.snapshot()).configured).toBe(true)
+    await writeStoredRef(file, 'ZEROBOUNDS_API_KEY', undefined)
+    expect((await zb.snapshot()).configured).toBe(false)
+  })
+
   it('links to the website the API belongs to', async () => {
     const zb = (await service()).zerobounds
     expect((await zb.refresh()).siteUrl).toBe(mockRoot)
