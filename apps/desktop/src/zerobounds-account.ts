@@ -15,6 +15,9 @@ import type { ZeroboundsAccountView, ZeroboundsAttemptView } from './welcome-api
 /** The credential reference every Zerobounds profile resolves its key from. */
 export const ZEROBOUNDS_KEY_REF = 'ZEROBOUNDS_API_KEY'
 
+/** The credential reference holding the origin that issued {@link ZEROBOUNDS_KEY_REF}; the Host sends the key nowhere else. */
+export const ZEROBOUNDS_KEY_ORIGIN_REF = 'ZEROBOUNDS_API_KEY_ORIGIN'
+
 /** Default Zerobounds API root; `ZEROBOUNDS_BASE_URL` overrides it. */
 export const ZEROBOUNDS_DEFAULT_BASE_URL = 'https://chat.zerobounds.org/api/v1'
 
@@ -75,6 +78,35 @@ export function normalizeZeroboundsBaseURL(value: string): string {
 }
 
 /**
+ * Whether a sign-in address the API sent may be shown, copied or opened: it must have the API root's own origin,
+ * over `https:`, or over `http:` only when the API root itself is a loopback address (the local mock). A
+ * `javascript:`, `file:` or foreign address from a hostile or misconfigured server is refused.
+ * @param url - address from the sign-in flow (authorize URL or device verification URI).
+ * @param baseURL - normalized API root.
+ * @returns true only for an address on the API's own site.
+ */
+export function isTrustedSignInUrl(url: string, baseURL: string): boolean {
+  let target: URL
+  let api: URL
+  try { target = new URL(url); api = new URL(baseURL) } catch { return false }
+  if (target.origin !== api.origin || target.username !== '' || target.password !== '') return false
+  if (target.protocol === 'https:') return true
+  const loopback = api.hostname === '127.0.0.1' || api.hostname === 'localhost' || api.hostname === '[::1]'
+  return target.protocol === 'http:' && loopback
+}
+
+/**
+ * Store a key and the origin it belongs to, as `zb login` does.
+ * @param invoke - authenticated Host RPC.
+ * @param baseURL - API root the key was issued for or checked against.
+ * @param key - the API key; never logged.
+ */
+export async function storeZeroboundsKey(invoke: HostInvoke, baseURL: string, key: string): Promise<void> {
+  await invoke({ namespace: 'credentials', method: 'set', args: { ref: ZEROBOUNDS_KEY_REF, value: key } })
+  await invoke({ namespace: 'credentials', method: 'set', args: { ref: ZEROBOUNDS_KEY_ORIGIN_REF, value: new URL(baseURL).origin } })
+}
+
+/**
  * Create the Zerobounds account backend over the Host credential RPC.
  * @param invoke - authenticated Host RPC.
  * @param deps - browser, base URL and sign-in flows.
@@ -119,8 +151,10 @@ export function zeroboundsAccountBackend(invoke: HostInvoke, deps: ZeroboundsAcc
     const { authorizeUrl: _url, userCode: _code, verificationUri: _uri, ...rest } = attempt
     attempt = { ...(TERMINAL.has(next.phase) ? rest : attempt), ...next }
   }
-  const save = async (key: IssuedKey): Promise<void> => {
-    await invoke({ namespace: 'credentials', method: 'set', args: { ref: ZEROBOUNDS_KEY_REF, value: key.apiKey } })
+  const save = async (base: string, key: IssuedKey): Promise<void> => { await storeZeroboundsKey(invoke, base, key.apiKey) }
+  const trusted = (url: string, base: string): string => {
+    if (!isTrustedSignInUrl(url, base)) throw new Error('Refusing a sign-in address outside the Zerobounds site')
+    return url
   }
 
   const run = async (id: SignInAttemptId, controller: AbortController): Promise<void> => {
@@ -133,11 +167,12 @@ export function zeroboundsAccountBackend(invoke: HostInvoke, deps: ZeroboundsAcc
       userAgent: deps.userAgent,
       sleep: ms => new Promise<void>((resolve) => { setTimeout(resolve, ms) }),
       openBrowser: async (url) => {
-        settle(id, { phase: 'waiting-browser', authorizeUrl: url })
+        settle(id, { phase: 'waiting-browser', authorizeUrl: trusted(url, base) })
         void publish().catch(() => undefined)
         try { await deps.openExternal(url); return true } catch { return false }
       },
       showDeviceCode: (userCode, verificationUri) => {
+        trusted(verificationUri, base)
         settle(id, { phase: 'waiting-browser', userCode, verificationUri, authorizeUrl: verificationUri })
         void publish().catch(() => undefined)
       },
@@ -147,7 +182,7 @@ export function zeroboundsAccountBackend(invoke: HostInvoke, deps: ZeroboundsAcc
       if (controller.signal.aborted) return
       settle(id, { phase: 'committing' })
       await publish().catch(() => undefined)
-      try { await save(key) } catch {
+      try { await save(base, key) } catch {
         settle(id, { phase: 'failed', errorCode: 'storage' })
         await publish().catch(() => undefined)
         return
@@ -190,7 +225,16 @@ export function zeroboundsAccountBackend(invoke: HostInvoke, deps: ZeroboundsAcc
     async signOut() {
       abort?.abort()
       attempt = null
-      await invoke({ namespace: 'credentials', method: 'unset', args: { ref: ZEROBOUNDS_KEY_REF } })
+      // The Host revokes a sign-in key on the server first (best effort), then removes the key and its origin.
+      try {
+        const result = await invoke({ namespace: 'zerobounds', method: 'signOut', args: {} })
+        if (record(result) && typeof result.message === 'string') console.info(`desktop account: ${result.message}`)
+      } catch {
+        // A Host without the provider still removes the key here; nothing is revoked then.
+        console.warn('desktop account: the Host could not sign out; removing the stored key only')
+        await invoke({ namespace: 'credentials', method: 'unset', args: { ref: ZEROBOUNDS_KEY_REF } })
+        await invoke({ namespace: 'credentials', method: 'unset', args: { ref: ZEROBOUNDS_KEY_ORIGIN_REF } })
+      }
       return publish()
     },
     watch(listener, failed) {
