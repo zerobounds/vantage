@@ -107,7 +107,7 @@ export function apply(ctx: Context): void {
   }, UsagePill))
   ctx.slots.inject('settings.launcher', () => ctx.slots.register({
     name: 'settings.launcher',
-    inject: () => ({ hooks: { zbAccount: zb.account, zbUsage: zb.usage }, signOut, openLink }),
+    inject: () => ({ hooks: { zbAccount: zb.account, zbUsage: zb.usage }, signOut, openLink, signInAfterSignOut: !('dshDesktop' in globalThis) }),
   }, AccountLauncher))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: ACCOUNT_SECTION, order: -20, label: 'Account',

@@ -73,7 +73,7 @@ describe('account launcher', () => {
     const openSettings = vi.fn()
     const openLink = vi.fn()
     const signOut = vi.fn(async () => {})
-    const view = render(<AccountLauncher wide openSettings={openSettings} openLink={openLink} signOut={signOut}
+    const view = render(<AccountLauncher wide signInAfterSignOut openSettings={openSettings} openLink={openLink} signOut={signOut}
       useZbAccount={hook<ZeroboundsAccount | null>(ACCOUNT)} useZbUsage={hook<ZeroboundsUsageSnapshot | null>(USAGE)} />)
     const trigger = view.getByRole('button', { name: 'Account and settings for Ada Lovelace' })
     expect(trigger.textContent).toContain('Ada Lovelace')
@@ -92,9 +92,20 @@ describe('account launcher', () => {
     await waitFor(() => { expect(openSettings).toHaveBeenLastCalledWith('zerobounds-account') })
   })
 
+  it('leaves Settings closed after Sign out on Desktop, which returns to its welcome window', async () => {
+    const openSettings = vi.fn()
+    const signOut = vi.fn(async () => {})
+    const view = render(<AccountLauncher wide signInAfterSignOut={false} openSettings={openSettings} openLink={() => {}} signOut={signOut}
+      useZbAccount={hook<ZeroboundsAccount | null>(ACCOUNT)} useZbUsage={hook<ZeroboundsUsageSnapshot | null>(USAGE)} />)
+    fireEvent.click(view.getByRole('button', { name: 'Account and settings for Ada Lovelace' }))
+    fireEvent.click(await view.findByRole('menuitem', { name: 'Sign out' }))
+    await waitFor(() => { expect(signOut).toHaveBeenCalledTimes(1) })
+    expect(openSettings).not.toHaveBeenCalled()
+  })
+
   it('offers Sign in when no key is configured', async () => {
     const openSettings = vi.fn()
-    const view = render(<AccountLauncher wide openSettings={openSettings} openLink={() => {}} signOut={async () => {}}
+    const view = render(<AccountLauncher wide signInAfterSignOut openSettings={openSettings} openLink={() => {}} signOut={async () => {}}
       useZbAccount={hook<ZeroboundsAccount | null>(null)} useZbUsage={hook<ZeroboundsUsageSnapshot | null>(SIGNED_OUT)} />)
     const trigger = view.getByRole('button', { name: 'Account and settings' })
     expect(trigger.textContent).toContain('Sign in')

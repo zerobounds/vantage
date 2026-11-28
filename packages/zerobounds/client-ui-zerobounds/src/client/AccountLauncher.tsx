@@ -24,6 +24,11 @@ export interface AccountLauncherProps {
   signOut: () => Promise<void>
   /** Opens a link in a new tab, or the system browser on Desktop. */
   openLink: (url: string) => void
+  /**
+   * After Sign out, open the Account page's sign-in choices (the Web UI). Desktop returns to its
+   * welcome window instead, so it leaves Settings closed.
+   */
+  signInAfterSignOut: boolean
 }
 
 /** Account page id in the Settings dialog. */
@@ -41,7 +46,7 @@ function SignOutIcon() {
  * @returns the launcher.
  */
 export function AccountLauncher(props: AccountLauncherProps) {
-  const { wide, settingsShortcut, openSettings, useZbAccount, useZbUsage, signOut, openLink } = props
+  const { wide, settingsShortcut, openSettings, useZbAccount, useZbUsage, signOut, openLink, signInAfterSignOut } = props
   const account = useZbAccount(value => value)
   const configured = useZbUsage(value => value?.configured ?? null)
   const site = useZbUsage(value => value?.siteUrl ?? 'https://chat.zerobounds.org')
@@ -96,7 +101,11 @@ export function AccountLauncher(props: AccountLauncherProps) {
           else if (id === 'sign-out') {
             setBusy(true)
             // Signed out, the Account page shows the sign-in choices, as the site returns to its sign-in page.
-            void signOut().finally(() => { setBusy(false); openSettings(ACCOUNT_SECTION) })
+            void signOut().finally(() => {
+              setBusy(false)
+              if (signInAfterSignOut) openSettings(ACCOUNT_SECTION)
+              else trigger.current?.focus()
+            })
           }
         }}
       />
