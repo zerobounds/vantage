@@ -39,6 +39,7 @@ import { llmErrorOf } from './errors.ts'
 import { DEFAULT_THRESHOLDS, statusLine, turnLine, usageReport, utcLabel } from './format.ts'
 import { SessionLinks } from './sessions.ts'
 import { browserLogin, deviceLogin, LoginCancelledError, type LoginIo } from './login.ts'
+import { revokeKey, signOutMessage, type ZeroboundsRevocation } from './revoke.ts'
 import type {
   ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsTurnUsage,
   ZeroboundsUsageSnapshot, ZeroboundsUseResetResult,
@@ -57,6 +58,9 @@ export { ZeroboundsAdapter, LATEST_MODEL } from './adapter.ts'
 export { UsageState } from './usage.ts'
 export { browserLogin, deviceLogin, LoginError, LoginCancelledError } from './login.ts'
 export type { IssuedKey, LoginIo } from './login.ts'
+
+export { revokeKey, signOutMessage } from './revoke.ts'
+export type { ZeroboundsRevocation } from './revoke.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -348,16 +352,20 @@ export class ZeroboundsService extends TypertRemoteService {
   }
 
   /**
-   * Sign out on this computer: remove the stored `ZEROBOUNDS_API_KEY` from the
-   * managed credential store (the key itself stays valid until revoked on the
-   * API keys page), forget the cached account, and re-read usage.
-   * @returns whether a key was removed, whether one still resolves (environment), and the new usage.
+   * Sign out on this computer: ask the server to revoke the stored key
+   * (`DELETE /auth/key`, best effort with a short timeout; only keys from the
+   * browser or device sign-in can be revoked), then remove the stored
+   * `ZEROBOUNDS_API_KEY` and its recorded origin from the managed credential
+   * store, forget the cached account, and re-read usage. The key is deleted
+   * locally whatever the server answers.
+   * @returns whether a key was removed, whether one still resolves (environment), how revocation went, and the new usage.
    */
   @Remote
   async signOut(): Promise<ZeroboundsSignOutResult> {
     const ref = credentialRef(this.config.apiKeyEnv)
     const originRef = credentialRef(keyOriginRef(this.config.apiKeyEnv))
     const credentials = this.ctx.get('credentials')
+    const revocation = await this.revokeStoredKey()
     let removed: boolean
     if (credentials !== undefined) {
       const before = await credentials.describe(ref)
@@ -373,7 +381,20 @@ export class ZeroboundsService extends TypertRemoteService {
     this.accountCache = undefined
     this.lastFetch = 0
     const usage = await this.refresh()
-    return { removed, stillConfigured: usage.configured, usage }
+    return { removed, stillConfigured: usage.configured, usage, revocation, message: signOutMessage(revocation) }
+  }
+
+  /**
+   * Revoke the stored key at the origin that issued it, before it is deleted.
+   * @returns the outcome; `none` without a stored key, `failed` when the key belongs to another origin than the configured one.
+   */
+  private async revokeStoredKey(): Promise<ZeroboundsRevocation> {
+    let key: Awaited<ReturnType<ZeroboundsService['resolveKey']>>
+    try { key = await this.resolveKey() } catch (_unreadable) { return 'failed' }
+    if (key?.stored !== true) return 'none'
+    const baseURL = this.baseURL()
+    try { assertKeyOrigin(key.origin, baseURL) } catch (_otherOrigin) { return 'failed' }
+    return revokeKey(baseURL, key.value)
   }
 
   /**

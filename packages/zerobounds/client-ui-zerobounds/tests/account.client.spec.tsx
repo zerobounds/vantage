@@ -39,7 +39,7 @@ function attempt(patch: Partial<ZeroboundsSignInView>): ZeroboundsSignInView {
 function remote(overrides: Partial<ZeroboundsRemote> = {}): ZeroboundsRemote {
   return {
     snapshot: () => ok(USAGE), refresh: () => ok(USAGE), account: () => ok(ACCOUNT),
-    signOut: () => ok({ removed: true, stillConfigured: false, usage: SIGNED_OUT }),
+    signOut: () => ok({ removed: true, stillConfigured: false, usage: SIGNED_OUT, revocation: 'revoked', message: null }),
     signIn: () => ok(attempt({})), signInState: () => ok(null), cancelSignIn: () => ok(null),
     saveKey: () => ok({ ok: true, error: null, usage: USAGE }),
     useReset: () => ok({ ok: true, error: null, usage: { ...USAGE, resetCredits: 0 } }),
@@ -119,7 +119,7 @@ describe('account launcher', () => {
 function section(zb: ZeroboundsController, usage: ZeroboundsUsageSnapshot | null, account: ZeroboundsAccount | null) {
   return <AccountSection zb={zb} openLink={() => {}}
     useZbUsage={hook(usage)} useZbAccount={hook(account)} useZbAccountKnown={hook(true)}
-    useZbSignIn={hook<ZeroboundsSignInView | null>(null)} useZbPageBlocked={hook(false)} />
+    useZbSignIn={hook<ZeroboundsSignInView | null>(null)} useZbPageBlocked={hook(false)} useZbSignOutNote={hook<string | null>(null)} />
 }
 
 describe('Settings > Account', () => {
@@ -269,5 +269,30 @@ describe('controller', () => {
     await zb.signOut()
     expect(zb.usage.getSnapshot()?.configured).toBe(false)
     expect(zb.account.getSnapshot()).toBeNull()
+    expect(zb.signOutNote.getSnapshot()).toBeNull()
+  })
+
+  it('shows what sign-out said about a key it could not revoke', async () => {
+    const message = 'Removed the key from this computer. Pasted keys stay active until you revoke them on the API keys page.'
+    const zb = new ZeroboundsController(remote({
+      signOut: () => ok({ removed: true, stillConfigured: false, usage: SIGNED_OUT, revocation: 'pasted', message }),
+    }), env())
+    await zb.signOut()
+    expect(zb.signOutNote.getSnapshot()).toBe(message)
+    const view = render(<AccountSection zb={zb} openLink={() => {}}
+      useZbUsage={hook(SIGNED_OUT)} useZbAccount={hook<ZeroboundsAccount | null>(null)} useZbAccountKnown={hook(true)}
+      useZbSignIn={hook<ZeroboundsSignInView | null>(null)} useZbPageBlocked={hook(false)}
+      useZbSignOutNote={hook<string | null>(message)} />)
+    expect(view.getByRole('status').textContent).toBe(message)
+  })
+
+  it('does not open a sign-in page on another site', () => {
+    const open = vi.fn(() => null)
+    const zb = new ZeroboundsController(remote(), env({ open }))
+    zb.usage.set(USAGE)
+    zb.openApprovalPage('javascript://chat.zerobounds.org/connect?%0aalert(1)')
+    expect(open).not.toHaveBeenCalled()
+    zb.openApprovalPage(`${USAGE.siteUrl}/connect/abc`)
+    expect(open).toHaveBeenCalledTimes(1)
   })
 })

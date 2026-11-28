@@ -60,6 +60,8 @@ export class ZeroboundsController {
   readonly signIn = createSnapshotStore<ZeroboundsSignInView | null>(null)
   /** Whether the approval page could not be opened automatically (pop-up blocked). */
   readonly pageBlocked = createSnapshotStore<boolean>(false)
+  /** What the last sign-out said about the key (not revoked, or a pasted key); null when there is nothing to add. */
+  readonly signOutNote = createSnapshotStore<string | null>(null)
   private stopped = false
   private inflight = false
   private accountInflight = false
@@ -124,6 +126,8 @@ export class ZeroboundsController {
       const result = await this.remote.signOut()
       if (!result.ok) { console.warn('[zerobounds] sign-out failed:', result.error); return }
       if (this.stopped) return
+      // An older Host answers without a message.
+      this.signOutNote.set(result.value.message ?? null)
       this.account.set(null)
       this.accountKnown.set(true)
       this.signIn.set(null)
@@ -267,6 +271,7 @@ export type ZeroboundsHooks = {
   zbAccountKnown: ObservableSnapshot<boolean>
   zbSignIn: ObservableSnapshot<ZeroboundsSignInView | null>
   zbPageBlocked: ObservableSnapshot<boolean>
+  zbSignOutNote: ObservableSnapshot<string | null>
 }
 
 /**
@@ -277,6 +282,6 @@ export type ZeroboundsHooks = {
 export function hooksOf(controller: ZeroboundsController): ZeroboundsHooks {
   return {
     zbUsage: controller.usage, zbAccount: controller.account, zbAccountKnown: controller.accountKnown,
-    zbSignIn: controller.signIn, zbPageBlocked: controller.pageBlocked,
+    zbSignIn: controller.signIn, zbPageBlocked: controller.pageBlocked, zbSignOutNote: controller.signOutNote,
   }
 }

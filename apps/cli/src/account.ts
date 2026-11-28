@@ -10,10 +10,10 @@ import { join } from 'node:path'
 import { CREDENTIALS_FILENAME, parseCredentialsDocument, writeStoredRef } from '@deepseek-ai/dsh-credentials-local'
 import { dshHomeDisplay, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
-  accountLabel, assertKeyOrigin, DEFAULT_BASE_URL, fetchAccount, keyOriginRef, llmErrorOf, normalizeBaseURL, statusLine, usageReport,
-  UsageState, zbJson, ZeroboundsApiError,
+  accountLabel, assertKeyOrigin, DEFAULT_BASE_URL, fetchAccount, keyOriginRef, llmErrorOf, normalizeBaseURL, revokeKey, signOutMessage,
+  statusLine, usageReport, UsageState, zbJson, ZeroboundsApiError,
 } from '@deepseek-ai/dsh-zerobounds'
-import type { ZeroboundsAccount, ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds'
+import type { ZeroboundsAccount, ZeroboundsRevocation, ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds'
 import { readFile, stat } from 'node:fs/promises'
 import { browserLogin, canOpenBrowser, deviceLogin, openWithSystemBrowser, type IssuedKey } from './login.ts'
 
@@ -29,7 +29,7 @@ const HELP = `Usage:
                  chat.zerobounds.org/connect instead
   zb login --key [--key-stdin] [--no-verify]
                  paste an existing API key instead (prompts without echo; --key-stdin reads stdin)
-  zb logout      remove the stored key (revoke it on the API keys page if you no longer need it)
+  zb logout      revoke the stored key (keys from sign-in) and remove it from this computer
   zb usage [--json] [--base-url <url>]
                  show your 5-hour, weekly and per-key usage
 
@@ -172,14 +172,26 @@ async function login(args: readonly string[]): Promise<number> {
   return 0
 }
 
+/** Revoke the stored key at the origin that issued it; never sends it anywhere else. */
+async function revokeStored(stored: { key: string; origin: string | undefined } | undefined, root: string): Promise<ZeroboundsRevocation> {
+  if (stored === undefined) return 'none'
+  try { assertKeyOrigin(stored.origin, root) } catch (_otherOrigin) { return 'failed' }
+  return revokeKey(root, stored.key)
+}
+
 async function logout(args: readonly string[]): Promise<number> {
+  const root = baseURL(args)
+  const revocation = await revokeStored(await storedKey(), root)
   const removed = await writeStoredRef(credentialsFile(), REF, undefined)
   await writeStoredRef(credentialsFile(), ORIGIN_REF, undefined)
-  const keysPage = `${new URL(baseURL(args)).origin}/keys`
-  process.stdout.write(removed
-    ? `Removed the stored Zerobounds API key from this computer. The key itself still works until it expires; revoke it on the API keys page if you no longer need it: ${keysPage}\n`
-    : 'No stored Zerobounds API key.\n')
-  if (process.env[REF] !== undefined) process.stdout.write(`${REF} is still set in your environment.\n`)
+  const keysPage = `${new URL(root).origin}/keys`
+  const note = signOutMessage(revocation)
+  process.stdout.write(!removed
+    ? 'No stored Zerobounds API key.\n'
+    : note === null
+      ? 'Signed out. The key was revoked and removed from this computer.\n'
+      : `${note} ${keysPage}\n`)
+  if ((process.env[REF]?.trim() ?? '') !== '') process.stdout.write(`${REF} is still set in your environment.\n`)
   return 0
 }
 

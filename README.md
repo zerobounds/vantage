@@ -21,8 +21,9 @@ pnpm zb headless "summarize this repository"
 - `zb login` opens chat.zerobounds.org in your browser; approve the request and the CLI receives a new API key named "Harness on <host>" (PKCE, loopback redirect to 127.0.0.1).
 - Over SSH, without a display, or with `zb login --device`, it prints a short code to enter at chat.zerobounds.org/connect and waits.
 - `zb login --key` pastes an existing key (input hidden; `--key-stdin` reads it from stdin). `ZEROBOUNDS_API_KEY` in the environment also works.
-- The key is stored as `ZEROBOUNDS_API_KEY` in `~/.zerobounds/.credentials.yaml` (mode 600) and is never printed. `zb logout` removes it; revoke the key itself on the API keys page.
-- `ZEROBOUNDS_BASE_URL` overrides `https://chat.zerobounds.org/api/v1`. `DSH_HOME` overrides `~/.zerobounds`.
+- The key is stored as `ZEROBOUNDS_API_KEY` in `~/.zerobounds/.credentials.yaml` (mode 600), with the origin that issued it as `ZEROBOUNDS_API_KEY_ORIGIN`, and is never printed. A stored key is only ever sent to that origin. `zb logout` (and **Sign out** in the Web UI and the desktop app) revokes a key made by sign-in on the server and removes it; a pasted key is only removed, so revoke it on the API keys page.
+- `ZEROBOUNDS_BASE_URL` overrides `https://chat.zerobounds.org/api/v1`; it must be `https:` (plain `http:` only for 127.0.0.1 or localhost) and may come from your shell or `~/.zerobounds/.env`, never from a project's `.env`. `DSH_HOME` overrides `~/.zerobounds`.
+- A project's `.env` may not set `ZEROBOUNDS_BASE_URL`, `ZEROBOUNDS_API_KEY`, or any `ZB_*`/`VANTAGE_*` variable; `zb` refuses to start and says so.
 - After a browser or device sign-in, `zb login` prints `Signed in as <name or email>.` and `zb usage` starts with the same line. Both come from `GET /me`, which answers only for keys made by sign-in; a pasted or environment key shows no account (the server answers 403 `sign_in_required`).
 - The Web UI and the desktop app show the signed-in account (name, email, **Sign out**) in the lower left of the sidebar. Sign out removes the stored key from this computer; in the desktop app it returns to the welcome window.
 

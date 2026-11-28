@@ -100,3 +100,34 @@ describe('zb login and zb usage show the signed-in account', () => {
     expect((JSON.parse(stdout.join('')) as { account: unknown }).account).toBeNull()
   })
 })
+
+describe('zb logout revokes the key it removes', () => {
+  const revoked = async () => ((await (await fetch(`${root}/__mock/revoked`)).json()) as { byRequest: number }).byRequest
+
+  it('revokes a signed-in key on the server, then removes it', async () => {
+    const key = await issue()
+    await store(key)
+    expect(await runAccount('logout', [])).toBe(0)
+    expect(stdout.join('')).toBe('Signed out. The key was revoked and removed from this computer.\n')
+    expect(await revoked()).toBe(1)
+    expect((await fetch(`${base}/usage`, { headers: { authorization: `Bearer ${key}` } })).status).toBe(401)
+  })
+
+  it('removes a pasted key and says it stays active', async () => {
+    await store(PASTED)
+    expect(await runAccount('logout', [])).toBe(0)
+    expect(stdout.join('')).toContain('Removed the key from this computer. Pasted keys stay active until you revoke them on the API keys page.')
+    expect(await revoked()).toBe(0)
+  })
+
+  it('still removes the key when the server cannot be reached', async () => {
+    await store(await issue())
+    vi.stubEnv('ZEROBOUNDS_BASE_URL', 'http://127.0.0.1:9/api/v1')
+    await writeStoredRef(join(home, CREDENTIALS_FILENAME), 'ZEROBOUNDS_API_KEY_ORIGIN', 'http://127.0.0.1:9')
+    expect(await runAccount('logout', [])).toBe(0)
+    expect(stdout.join('')).toContain("Signed out on this computer. The key couldn't be revoked; revoke it on the API keys page.")
+    stdout = []
+    expect(await runAccount('logout', [])).toBe(0)
+    expect(stdout.join('')).toBe('No stored Zerobounds API key.\n')
+  })
+})
