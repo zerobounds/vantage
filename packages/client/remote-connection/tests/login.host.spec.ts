@@ -244,7 +244,8 @@ it('returns the process-token login URL without consuming or replacing the QR in
   const link = service.loginUrl()
   expect(new URL(link).origin + new URL(link).pathname).toBe('https://login.example/ui/')
   expect(new URL(link).searchParams.get('token')).toMatch(/^[A-Za-z0-9_-]{43}$/)
-  expect(service.loginUrl()).toBe(link)
+  // Each login URL carries its own single-use launch token.
+  expect(service.loginUrl()).not.toBe(link)
   expect(service.status(ticket.id)).toMatchObject({ ticket: 'pending', url: 'https://login.example/ui/' })
   expect(JSON.stringify(service.status(ticket.id))).not.toContain(new URL(link).searchParams.get('token'))
 })

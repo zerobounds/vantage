@@ -47,6 +47,9 @@ async function mounted(secure = false, before?: (ctx: Context) => void) {
     protocol: secure ? 'https:' : 'http:',
     register(route: WebRoute) { routes.push(route); return () => { routes.splice(routes.indexOf(route), 1) } },
   } as WebServer)
+  // The Connection plugin's Host/Origin fence; `fenced` makes it refuse, as for a rebound Host.
+  const fence = { refuse: false }
+  ctx.on('webserver/authorize', () => (fence.refuse ? { kind: 'deny', status: 403 } : { kind: 'allow' }))
   before?.(ctx)
   const fiber = ctx.plugin({
     inject: Token.inject,
@@ -60,7 +63,7 @@ async function mounted(secure = false, before?: (ctx: Context) => void) {
   })
   await fiber.await()
   const auth = await BrowserAuth.create(ctx[Context.root], ctx.credentials, 30)
-  return { ctx, fiber, providers, routes, createPeer, auth }
+  return { ctx, fiber, providers, routes, createPeer, auth, fence }
 }
 function response() {
   const state: { status?: number; headers?: Readonly<Record<string, string>> | undefined; body?: string | undefined } = {}
@@ -205,6 +208,19 @@ it('refuses invalid API interaction declarations without creating a Peer', async
   expect(createPeer).toHaveBeenCalledTimes(1)
 })
 
+it('checks the Host/Origin fence before a token is spent', async () => {
+  const { ctx, auth, fence } = await mounted()
+  const url = new URL(auth.authenticatedUrl('http://localhost:3080/'))
+  fence.refuse = true
+  const refused = response()
+  await ctx.waterfall('webserver/request', request(url.pathname + url.search), refused.res, vi.fn(async () => {}))
+  expect(refused.state).toMatchObject({ status: 403 })
+  fence.refuse = false
+  const accepted = response()
+  await ctx.waterfall('webserver/request', request(url.pathname + url.search), accepted.res, vi.fn(async () => {}))
+  expect(accepted.state.status).toBe(303)
+})
+
 it('removes all entry registrations on unload', async () => {
   const { fiber, providers, routes } = await mounted()
   const captured = routes[0]!
@@ -221,7 +237,8 @@ it('contributes its complete login URL only while the provider is mounted', asyn
   const { ctx, fiber, auth } = await mounted()
   const entries: WebEntryUrl[] = []
   ctx.emit('webserver/entry-url', 'https://public.test/ui/', entries)
-  expect(entries).toEqual([{ label: 'zb web', url: auth.authenticatedUrl('https://public.test/ui/'), open: true }])
+  expect(entries).toEqual([{ label: 'zb web', url: expect.stringMatching(/^https:\/\/public\.test\/ui\/\?token=[\w-]{43}$/u), open: true }])
+  expect(auth.authenticatedUrl('https://public.test/ui/')).not.toBe(entries[0]!.url)
   await fiber.dispose()
   const after: WebEntryUrl[] = []
   ctx.emit('webserver/entry-url', 'https://public.test/ui/', after)
