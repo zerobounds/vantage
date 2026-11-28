@@ -216,8 +216,15 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'dynamicCordisRunner/syncInspectManifest': 'owner-only', // owner dynamic plugin runner
   'dynamicCordisRunner/undefineFromPanel': 'owner-only', // owner dynamic plugin runner
   'sessionFeedback/record': 'owner-only', // owner command feedback
+  'zerobounds/account': 'owner-only', // owner Zerobounds profile (name, email, key name)
+  'zerobounds/cancelSignIn': 'owner-only', // owner Zerobounds sign-in
   'zerobounds/refresh': 'owner-only', // owner Zerobounds account usage
+  'zerobounds/saveKey': 'owner-only', // owner stores a Zerobounds API key
+  'zerobounds/signIn': 'owner-only', // owner Zerobounds sign-in
+  'zerobounds/signInState': 'owner-only', // owner Zerobounds sign-in
+  'zerobounds/signOut': 'owner-only', // owner removes the Zerobounds key
   'zerobounds/snapshot': 'owner-only', // owner Zerobounds account usage
+  'zerobounds/useReset': 'owner-only', // owner spends a banked Zerobounds reset
   'messageFeedback/delete': 'owner-only', // owner message feedback
   'messageFeedback/list': 'owner-only', // owner message feedback
   'messageFeedback/put': 'owner-only', // owner message feedback

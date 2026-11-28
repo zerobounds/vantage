@@ -43,6 +43,8 @@ export interface ZeroboundsUsageSnapshot {
   readonly configured: boolean
   /** API origin, for display. */
   readonly origin: string
+  /** The Zerobounds site the API belongs to, e.g. https://chat.zerobounds.org, for links such as `{site}/keys`. */
+  readonly siteUrl: string
   /** Who set the limits (`site default`, `your account`, `admin`), when known. */
   readonly setBy: string | null
   /** True when neither account window has a limit. */
@@ -95,5 +97,44 @@ export interface ZeroboundsSignOutResult {
   /** Whether a key still resolves afterwards (e.g. ZEROBOUNDS_API_KEY in the environment). */
   readonly stillConfigured: boolean
   /** Usage after signing out. */
+  readonly usage: ZeroboundsUsageSnapshot
+}
+
+/** Where an in-app sign-in is. */
+export type ZeroboundsSignInPhase = 'starting' | 'waiting' | 'saving' | 'done' | 'failed' | 'expired' | 'cancelled'
+
+/**
+ * One in-app sign-in, as the Web UI sees it. The Host runs the flow (and, for
+ * the browser method, the loopback callback) and stores the key; this view
+ * carries only what the person needs to finish it, never the key.
+ */
+export interface ZeroboundsSignInView {
+  /** Attempt id; a new sign-in replaces the old one. */
+  readonly id: string
+  /** `browser` (approve on the website, callback to this computer) or `device` (type a code). */
+  readonly method: 'browser' | 'device'
+  readonly phase: ZeroboundsSignInPhase
+  /** Browser method: the approval page to open. */
+  readonly authorizeUrl: string | null
+  /** Device method: the short code to enter at {@link verificationUri}. */
+  readonly userCode: string | null
+  readonly verificationUri: string | null
+  /** Why the sign-in stopped, worded for people; null unless failed or expired. */
+  readonly error: string | null
+}
+
+/** Outcome of saving a pasted API key from the Web UI. */
+export interface ZeroboundsSaveKeyResult {
+  readonly ok: boolean
+  /** Why the key was not saved, worded for people. */
+  readonly error: string | null
+  readonly usage: ZeroboundsUsageSnapshot
+}
+
+/** Outcome of spending a banked reset from the Web UI. */
+export interface ZeroboundsUseResetResult {
+  readonly ok: boolean
+  /** Why no reset was spent, worded for people. */
+  readonly error: string | null
   readonly usage: ZeroboundsUsageSnapshot
 }

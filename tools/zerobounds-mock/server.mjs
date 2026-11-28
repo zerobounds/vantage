@@ -402,6 +402,12 @@ const server = createServer(async (req, res) => {
     if (path === '/__mock/state' && req.method === 'POST') {
       const body = await readBody(req)
       for (const key of ['sessionUsed', 'weeklyUsed', 'keyUsed', 'resetCredits']) if (typeof body?.[key] === 'number') state[key] = body[key]
+      // Banked resets follow the count, so POST /usage/reset can spend what /usage reports.
+      if (typeof body?.resetCredits === 'number') {
+        const used = state.resets.filter(r => r.used_at)
+        const fresh = Array.from({ length: body.resetCredits }, (_, i) => ({ id: 100 + used.length + i, granted_at: new Date(Date.now() - 3_600_000).toISOString(), used_at: null }))
+        state.resets = [...used, ...fresh]
+      }
       if (typeof body?.tooManyKeys === 'boolean') state.tooManyKeys = body.tooManyKeys
       if (body?.meName === null || typeof body?.meName === 'string') state.meName = body.meName
       if (typeof body?.meEmail === 'string') state.meEmail = body.meEmail

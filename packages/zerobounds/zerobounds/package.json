@@ -19,6 +19,10 @@
       "types": "./lib/types/format.d.ts",
       "default": "./lib/types/format.js"
     },
+    "./login": {
+      "types": "./lib/types/login.d.ts",
+      "default": "./lib/types/login.js"
+    },
     "./typert": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"

@@ -62,8 +62,9 @@ export class UsageState {
   /**
    * @param origin - API origin shown in reports.
    * @param thresholds - warn and critical percentages.
+   * @param siteUrl - the website the API belongs to; defaults to https://{origin}.
    */
-  constructor(private origin: string, private readonly thresholds: readonly [number, number]) {}
+  constructor(private origin: string, private readonly thresholds: readonly [number, number], private siteUrl: string = `https://${origin}`) {}
 
   /**
    * Subscribe to snapshot changes.
@@ -89,11 +90,13 @@ export class UsageState {
    * Record whether a key is configured and which origin is used.
    * @param configured - a key resolves.
    * @param origin - API origin.
+   * @param siteUrl - the website the API belongs to; unchanged when omitted.
    */
-  setConnection(configured: boolean, origin: string): void {
-    if (configured === this.configured && origin === this.origin) return
+  setConnection(configured: boolean, origin: string, siteUrl: string = this.siteUrl): void {
+    if (configured === this.configured && origin === this.origin && siteUrl === this.siteUrl) return
     this.configured = configured
     this.origin = origin
+    this.siteUrl = siteUrl
     this.changed()
   }
 
@@ -183,7 +186,7 @@ export class UsageState {
     const windows = { session: this.session, weekly: this.weekly, apiKey: this.apiKey }
     const { level, warning } = judge(windows, this.thresholds)
     const base = {
-      configured: this.configured, origin: this.origin, setBy: this.setBy, unlimited: this.unlimited,
+      configured: this.configured, origin: this.origin, siteUrl: this.siteUrl, setBy: this.setBy, unlimited: this.unlimited,
       ...windows, resetCredits: this.resetCredits, lastTurn: this.lastTurn, level, warning,
       updatedAt: this.updatedAt, error: this.error,
     }

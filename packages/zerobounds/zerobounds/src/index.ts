@@ -12,6 +12,7 @@
  * @module @deepseek-ai/dsh-zerobounds
  */
 
+import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -33,7 +34,11 @@ import type { WireResetResult, WireResets, WireSession, WireUsage, ZeroboundsCon
 import { llmErrorOf } from './errors.ts'
 import { DEFAULT_THRESHOLDS, statusLine, turnLine, usageReport, utcLabel } from './format.ts'
 import { SessionLinks } from './sessions.ts'
-import type { ZeroboundsAccount, ZeroboundsSignOutResult, ZeroboundsTurnUsage, ZeroboundsUsageSnapshot } from './types.ts'
+import { browserLogin, deviceLogin, LoginCancelledError, type LoginIo } from './login.ts'
+import type {
+  ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsTurnUsage,
+  ZeroboundsUsageSnapshot, ZeroboundsUseResetResult,
+} from './types.ts'
 import { UsageState } from './usage.ts'
 
 export type * from './types.ts'
@@ -42,6 +47,8 @@ export { DEFAULT_BASE_URL, zbJson, normalizeBaseURL, ZeroboundsApiError, fetchAc
 export { llmErrorOf } from './errors.ts'
 export { ZeroboundsAdapter, LATEST_MODEL } from './adapter.ts'
 export { UsageState } from './usage.ts'
+export { browserLogin, deviceLogin, LoginError, LoginCancelledError } from './login.ts'
+export type { IssuedKey, LoginIo } from './login.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -100,6 +107,24 @@ export const name = 'zerobounds'
 /** How long a `GET /me` answer is reused for the same key. */
 const ACCOUNT_MAX_AGE_MS = 5 * 60_000
 
+/** Sign-in phases after which an attempt no longer changes. */
+const FINISHED = new Set(['done', 'failed', 'expired', 'cancelled'])
+
+/**
+ * Reword a sign-in failure for the Web UI, which has no terminal to run `zb login` in.
+ * @param message - the flow's message.
+ * @returns the same message, pointing at the in-app button instead.
+ */
+export function inAppSignInMessage(message: string): string {
+  if (/^Cancelled in the browser/u.test(message)) return 'Sign-in was cancelled in the browser.'
+  if (/^Timed out/u.test(message)) return 'The sign-in timed out. Try again.'
+  if (/^Could not reach/u.test(message)) return "Couldn't reach Zerobounds. Check your connection and try again."
+  return message
+    .replace(/,? ?(?:then )?run zb login again(?:, or use zb login --key)?\.?/giu, '. Then try again.')
+    .replace(/\.\. Then/gu, '. Then')
+    .replace(/zb login/gu, 'Sign in with Zerobounds')
+}
+
 /** Result of spending a banked reset. */
 export interface ZeroboundsResetOutcome {
   readonly resetId: number
@@ -135,6 +160,8 @@ export class ZeroboundsService extends TypertRemoteService {
   /** Last `GET /me` answer, keyed by a fingerprint of the key it was read with (never the key). */
   private accountCache: { fingerprint: string; at: number; account: ZeroboundsAccount | null } | undefined
   private accountInflight: Promise<ZeroboundsAccount | null> | undefined
+  /** The in-app sign-in, if one was started since the Host came up. */
+  private signInRun: { view: ZeroboundsSignInView; abort: AbortController } | undefined
 
   /**
    * @param ctx - Host context with `llm`.
@@ -142,8 +169,8 @@ export class ZeroboundsService extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'zerobounds')
-    const origin = (() => { try { return new URL(this.baseURL()).host } catch (_invalid) { return 'chat.zerobounds.org' } })()
-    this.state = new UsageState(origin, [config.warnPercent, config.criticalPercent])
+    const site = this.site()
+    this.state = new UsageState(site.host, [config.warnPercent, config.criticalPercent], site.url)
     this.links = new SessionLinks(join(resolveDshHome(), 'zerobounds', 'sessions.json'), {
       harness: APP_IDENTITY.product, version: APP_IDENTITY.version,
     })
@@ -184,6 +211,16 @@ export class ZeroboundsService extends TypertRemoteService {
     return normalizeBaseURL(this.config.baseURL || fromEnv || DEFAULT_BASE_URL)
   }
 
+  /** The website the configured API belongs to (its origin), for display and links. */
+  private site(): { host: string; url: string } {
+    try {
+      const url = new URL(this.baseURL())
+      return { host: url.host, url: url.origin }
+    } catch (_invalid) {
+      return { host: 'chat.zerobounds.org', url: 'https://chat.zerobounds.org' }
+    }
+  }
+
   private connection(): ZeroboundsConnection {
     return {
       baseURL: this.baseURL(),
@@ -217,15 +254,14 @@ export class ZeroboundsService extends TypertRemoteService {
     this.inflight ??= (async () => {
       this.lastFetch = Date.now()
       const connection = this.connection()
-      let origin = 'chat.zerobounds.org'
-      try { origin = new URL(connection.baseURL).host } catch (_invalid) { /* keep the default label */ }
+      const site = this.site()
       try {
         const key = await connection.apiKey()
-        this.state.setConnection(key !== undefined, origin)
+        this.state.setConnection(key !== undefined, site.host, site.url)
         if (key === undefined) return this.state.snapshot()
         this.state.applyReport(await zbJson<WireUsage>(connection, '/usage'))
       } catch (error) {
-        if (error instanceof ZeroboundsNoKeyError) this.state.setConnection(false, origin)
+        if (error instanceof ZeroboundsNoKeyError) this.state.setConnection(false, site.host, site.url)
         else this.state.applyError(llmErrorOf(error).message)
       }
       return this.state.snapshot()
@@ -286,6 +322,151 @@ export class ZeroboundsService extends TypertRemoteService {
     this.lastFetch = 0
     const usage = await this.refresh()
     return { removed, stillConfigured: usage.configured, usage }
+  }
+
+  /**
+   * Store a key as the managed `ZEROBOUNDS_API_KEY`, where `zb login` keeps it.
+   * @param value - the API key; never logged.
+   */
+  private async storeKey(value: string): Promise<void> {
+    const ref = credentialRef(this.config.apiKeyEnv)
+    const credentials = this.ctx.get('credentials')
+    if (credentials !== undefined) await credentials.set(ref, value)
+    else await writeStoredRef(join(resolveDshHome(), CREDENTIALS_FILENAME), ref, value)
+    this.accountCache = undefined
+    this.lastFetch = 0
+  }
+
+  /**
+   * Start signing in from the Web UI. The Host runs the same flows as `zb
+   * login`: for `browser`, a loopback callback on 127.0.0.1 and an approval
+   * page the UI opens (falling back to a code when no port can be bound); for
+   * `device`, a short code to type on the website. On approval the Host
+   * stores the key and re-reads usage. A running attempt of the same method
+   * is returned as it is; another method replaces it.
+   * @param method - `browser` or `device`.
+   * @returns the attempt once it has something to show (an approval page or a code) or has ended.
+   */
+  @Remote
+  async signIn(method: 'browser' | 'device'): Promise<ZeroboundsSignInView> {
+    const running = this.signInRun
+    if (running !== undefined && !FINISHED.has(running.view.phase)) {
+      if (running.view.method === method || (method === 'browser' && running.view.userCode !== null)) return running.view
+      running.abort.abort()
+    }
+    const abort = new AbortController()
+    const run = {
+      abort,
+      view: { id: randomUUID(), method, phase: 'starting', authorizeUrl: null, userCode: null, verificationUri: null, error: null } as ZeroboundsSignInView,
+    }
+    this.signInRun = run
+    const update = (patch: Partial<ZeroboundsSignInView>): void => { run.view = { ...run.view, ...patch } }
+    let shown: () => void = () => {}
+    const visible = new Promise<void>((resolve) => { shown = resolve })
+    const io: LoginIo = {
+      say: () => {},
+      signal: abort.signal,
+      userAgent: `zerobounds-harness/${APP_IDENTITY.version} (+https://chat.zerobounds.org) zb-app`,
+      sleep: ms => new Promise<void>((resolve) => { setTimeout(resolve, ms) }),
+      // The UI opens the page itself (a browser tab, or the system browser on Desktop).
+      openBrowser: (url) => {
+        update({ phase: 'waiting', method: 'browser', authorizeUrl: url })
+        shown()
+        return Promise.resolve(true)
+      },
+      showDeviceCode: (userCode, verificationUri) => {
+        update({ phase: 'waiting', method: 'device', authorizeUrl: null, userCode, verificationUri })
+        shown()
+      },
+    }
+    const cleared = { authorizeUrl: null, userCode: null, verificationUri: null }
+    void (async () => {
+      try {
+        const base = this.baseURL()
+        const issued = method === 'browser' ? (await browserLogin(base, io)) ?? await deviceLogin(base, io) : await deviceLogin(base, io)
+        if (abort.signal.aborted) throw new LoginCancelledError()
+        update({ phase: 'saving', ...cleared })
+        await this.storeKey(issued.apiKey)
+        await this.refresh()
+        update({ phase: 'done' })
+      } catch (error) {
+        if (error instanceof LoginCancelledError || abort.signal.aborted) {
+          update({ phase: 'cancelled', ...cleared })
+        } else {
+          const message = error instanceof Error ? error.message : String(error)
+          update({ phase: /^Timed out/u.test(message) ? 'expired' : 'failed', error: inAppSignInMessage(message), ...cleared })
+          console.warn(`zerobounds: in-app sign-in did not finish (${run.view.phase})`)
+        }
+      } finally {
+        shown()
+      }
+    })()
+    await visible
+    return run.view
+  }
+
+  /**
+   * The current in-app sign-in, for the UI to follow until it ends.
+   * @returns the latest attempt, or null when none was started.
+   */
+  @Remote
+  async signInState(): Promise<ZeroboundsSignInView | null> {
+    return this.signInRun?.view ?? null
+  }
+
+  /**
+   * Stop the running in-app sign-in; its loopback port closes at once.
+   * @returns the attempt after cancelling, or null when none was started.
+   */
+  @Remote
+  async cancelSignIn(): Promise<ZeroboundsSignInView | null> {
+    const run = this.signInRun
+    if (run === undefined) return null
+    if (!FINISHED.has(run.view.phase) && run.view.phase !== 'saving') {
+      run.abort.abort()
+      run.view = { ...run.view, phase: 'cancelled', authorizeUrl: null, userCode: null, verificationUri: null }
+    }
+    return run.view
+  }
+
+  /**
+   * Save a pasted API key from the Web UI after checking it against `GET /usage`.
+   * The key goes from the browser to this Host only; it is never sent back.
+   * @param value - the key as pasted.
+   * @returns whether it was saved, and usage afterwards.
+   */
+  @Remote
+  async saveKey(value: string): Promise<ZeroboundsSaveKeyResult> {
+    const key = value.trim()
+    if (!/^[\x21-\x7e]+$/u.test(key)) return { ok: false, error: 'Paste the whole key, without spaces or quotes.', usage: this.state.snapshot() }
+    try {
+      await zbJson<WireUsage>({ baseURL: this.baseURL(), apiKey: () => Promise.resolve(key) }, '/usage')
+    } catch (error) {
+      const status = error instanceof ZeroboundsApiError ? error.status : 0
+      const reason = status === 401 ? "That key didn't work. Check it on the API keys page and paste it again."
+        : status === 0 ? "Couldn't reach Zerobounds to check the key. Check your connection and try again."
+          : llmErrorOf(error).message
+      return { ok: false, error: reason, usage: this.state.snapshot() }
+    }
+    await this.storeKey(key)
+    return { ok: true, error: null, usage: await this.refresh() }
+  }
+
+  /**
+   * Spend the oldest banked reset from the Web UI (the UI confirms first).
+   * @returns whether one was spent, and usage afterwards.
+   */
+  @Remote
+  async useReset(): Promise<ZeroboundsUseResetResult> {
+    try {
+      await this.spendReset(undefined)
+      return { ok: true, error: null, usage: this.state.snapshot() }
+    } catch (error) {
+      const reason = error instanceof ZeroboundsApiError && error.code === 'no_reset_credits' ? "You don't have any banked resets."
+        : error instanceof ZeroboundsApiError && error.code === 'reset_not_found' ? 'That reset was already used.'
+          : llmErrorOf(error).message
+      return { ok: false, error: reason, usage: await this.refresh().catch(() => this.state.snapshot()) }
+    }
   }
 
   /**
