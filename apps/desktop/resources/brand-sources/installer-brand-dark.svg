@@ -1,0 +1,5 @@
+<svg width="600" height="196" viewBox="0 0 600 196" xmlns="http://www.w3.org/2000/svg">
+<g transform="translate(60 72) scale(0.111)"><path d="M0 0H720L478.534 241.466A85.5 58.5 0 0 0 483.601 312.103C509.228 333 545.632 333 590 333H720V468H0L306 162H0Z" fill="#a99bf5"/></g>
+<text x="152" y="113" font-family="Red Hat Display, Cantarell, Liberation Sans, sans-serif" font-size="40" font-weight="600" fill="#f9fafb">Zerobounds</text>
+<text x="384" y="113" font-family="Red Hat Display, Cantarell, Liberation Sans, sans-serif" font-size="40" font-weight="400" fill="#cfd3d6">Harness</text>
+</svg>

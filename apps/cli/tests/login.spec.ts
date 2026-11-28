@@ -76,10 +76,11 @@ describe('zb login flows against the mock', () => {
   it('browser flow: loopback callback, state check, PKCE exchange', async () => {
     const out = io(fast.root)
     const key = await browserLogin(fast.base, { ...out.hooks, openBrowser: browser('approve', true) })
-    expect(key).toMatchObject({ apiKey: KEY, name: expect.stringMatching(/^Harness on /u) })
+    expect(key?.apiKey).toMatch(/^zbt_signin_/u)
+    expect(key?.name).toMatch(/^Harness on /u)
     expect(lastRedirect).toBe(`${fast.root}/connect/done`)
     expect(out.lines.some(line => line.startsWith("If your browser didn't open: http://"))).toBe(true)
-    expect(out.lines.join('\n')).not.toContain(KEY)
+    expect(out.lines.join('\n')).not.toContain(key!.apiKey)
     const start = (await requests(fast.root)).filter(r => r.path === '/api/v1/auth/start').at(-1)!.body
     expect(start.redirect_port).toBeGreaterThanOrEqual(1024)
     expect(start.redirect_port).toBeLessThanOrEqual(65535)
@@ -101,7 +102,7 @@ describe('zb login flows against the mock', () => {
       await post(fast.root, '/__mock/device', { user_code: code, decision: 'approve' })
     })
     const key = await deviceLogin(fast.base, out.hooks)
-    expect(key.apiKey).toBe(KEY)
+    expect(key.apiKey).toMatch(/^zbt_signin_/u)
     expect(out.lines[0]).toMatch(/^Open http:\/\/127\.0\.0\.1:\d+\/connect and enter [A-Z]{4}-[A-Z]{4}$/u)
     expect(out.lines[0]).not.toContain('?')
     expect(out.sleeps.length).toBeGreaterThan(1)
@@ -115,7 +116,7 @@ describe('zb login flows against the mock', () => {
     }, 0.05)
     // The first poll is pending, the next is too soon; the client must back off before succeeding.
     const key = await deviceLogin(strict.base, { ...out.hooks, sleep: async (ms) => { out.sleeps.push(ms); await new Promise(r => setTimeout(r, out.sleeps.length >= 3 ? 1100 : 20)) } })
-    expect(key.apiKey).toBe(KEY)
+    expect(key.apiKey).toMatch(/^zbt_signin_/u)
     expect(out.sleeps.slice(0, 3)).toEqual([2000, 2000, 7000])
   })
 

@@ -14,6 +14,7 @@ body {
   --dsw-alias-border-l2: #0000001a;
   --dsw-alias-border-l4: #00000029;
   --dsw-alias-label-caption: #adb2b8;
+  --zb-accent: #5b47c7;
   --welcome-tint: var(--dsw-desktop-window-tint);
   --ds-transition-duration: 0.2s;
   --ds-transition-duration-slow: 0.3s;
@@ -34,6 +35,7 @@ body {
     --dsw-alias-border-l2: #ffffff1f;
     --dsw-alias-border-l4: #ffffff33;
     --dsw-alias-label-caption: #81858c;
+    --zb-accent: #a99bf5;
   }
 }
 
@@ -94,12 +96,40 @@ body {
 }
 
 .brand {
-  display: block;
+  display: flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   width: 100%;
   height: 40px;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family-brand);
+  font-size: 30px;
+  line-height: 40px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+.brand-mark {
+  width: 40px;
+  height: 26px;
+  fill: var(--zb-accent);
+}
+
+.brand-name { font-weight: 500; }
+.brand-product { color: var(--dsw-alias-label-secondary); font-weight: 300; }
+
+.device-code {
+  margin: 16px 0 0 !important;
+  color: var(--dsw-alias-label-primary) !important;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 28px !important;
+  line-height: 36px !important;
+  letter-spacing: 0.12em !important;
+  user-select: text;
 }
 
 .tagline {

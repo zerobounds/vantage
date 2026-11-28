@@ -11,4 +11,10 @@ while [ -L "$launcher" ]; do
   esac
 done
 resources=$(CDPATH= cd -- "$(dirname -- "$launcher")/../../.." && pwd -P)
-ELECTRON_RUN_AS_NODE=1 exec "$resources/../MacOS/DeepSeek Harness" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"
+# macOS keeps the executable beside Resources in the bundle; Linux keeps it beside resources/.
+executable="$resources/../MacOS/Zerobounds Harness"
+[ -x "$executable" ] || executable="$resources/../zerobounds-harness"
+# Linux ships the runtime as resources/dsh; macOS keeps it inside app.asar.
+runtime="$resources/app.asar/dsh"
+[ -d "$resources/dsh" ] && runtime="$resources/dsh"
+ELECTRON_RUN_AS_NODE=1 exec "$executable" --expose-internals "$runtime/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"

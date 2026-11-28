@@ -182,6 +182,10 @@
       "types": "./lib/types/profile-boot.d.ts",
       "default": "./lib/profile-boot.js"
     },
+    "./login": {
+      "types": "./lib/types/login.d.ts",
+      "default": "./lib/login.js"
+    },
     "./lib/*": "./lib/*",
     "./package.json": "./package.json"
   },

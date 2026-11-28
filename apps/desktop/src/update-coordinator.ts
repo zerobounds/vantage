@@ -55,6 +55,7 @@ export class DesktopUpdateCoordinator {
    * @param currentVersion - Actual installed application version.
    * @param channel - Installed package channel; omitted test/local callers retain nightly.
    * @param discard - Clears settled library targets and platform resources before another channel is used.
+   * @param feedUrl - Generic electron-updater feed (Zerobounds: configured per build, empty by default).
    * @param downloadResult - Once per completed download attempt, including platform preparation failures.
    */
   constructor(
@@ -66,6 +67,7 @@ export class DesktopUpdateCoordinator {
     private readonly downloadResult?: (success: boolean, reason?: string) => void,
     private channel: DesktopUpdateChannel = 'nightly',
     private readonly discard: (updater: AppUpdater) => Promise<void> = discardDesktopUpdate,
+    feedUrl?: string,
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
@@ -78,6 +80,7 @@ export class DesktopUpdateCoordinator {
     }
     this.updater.autoDownload = false
     this.updater.autoInstallOnAppQuit = false
+    if (feedUrl !== undefined) this.updater.setFeedURL({ provider: 'generic', url: feedUrl, channel })
     selectUpdateChannel(this.updater, channel)
     this.updater.on('download-progress', this.onProgress)
     this.updater.on('update-downloaded', this.onDownloaded)

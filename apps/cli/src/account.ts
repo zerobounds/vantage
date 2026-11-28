@@ -10,9 +10,9 @@ import { join } from 'node:path'
 import { CREDENTIALS_FILENAME, parseCredentialsDocument, writeStoredRef } from '@deepseek-ai/dsh-credentials-local'
 import { dshHomeDisplay, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
-  DEFAULT_BASE_URL, llmErrorOf, normalizeBaseURL, statusLine, usageReport, UsageState, zbJson, ZeroboundsApiError,
+  accountLabel, DEFAULT_BASE_URL, fetchAccount, llmErrorOf, normalizeBaseURL, statusLine, usageReport, UsageState, zbJson, ZeroboundsApiError,
 } from '@deepseek-ai/dsh-zerobounds'
-import type { ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds'
+import type { ZeroboundsAccount, ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds'
 import { readFile } from 'node:fs/promises'
 import { browserLogin, canOpenBrowser, deviceLogin, openWithSystemBrowser, type IssuedKey } from './login.ts'
 
@@ -89,6 +89,19 @@ async function storedKey(): Promise<string | undefined> {
   return parseCredentialsDocument(text, file).refs.get(REF)
 }
 
+/**
+ * The account behind a key (`GET /me`). Only keys from the browser or device
+ * sign-in have one; pasted and environment keys answer 403, and any failure
+ * reads as no account, so callers print nothing extra.
+ */
+async function accountOf(root: string, key: string): Promise<ZeroboundsAccount | null> {
+  try {
+    return await fetchAccount({ baseURL: root, apiKey: () => Promise.resolve(key) })
+  } catch (_unavailable) {
+    return null
+  }
+}
+
 async function save(key: string): Promise<boolean> {
   return writeStoredRef(credentialsFile(), REF, key)
 }
@@ -137,6 +150,8 @@ async function login(args: readonly string[]): Promise<number> {
   const replaced = await save(key.apiKey)
   const expires = key.expiresAt === null ? '' : ` It expires ${key.expiresAt.slice(0, 10)}.`
   process.stdout.write(`Signed in. Created API key "${key.name}" and ${replaced ? 'replaced the' : 'saved it as your'} stored key (${dshHomeDisplay(resolveDshHome())}/${CREDENTIALS_FILENAME}, mode 600).${expires}\n`)
+  const account = await accountOf(root, key.apiKey)
+  if (account !== null) process.stdout.write(`Signed in as ${accountLabel(account)}.\n`)
   if (process.env[REF] !== undefined) process.stdout.write(`Note: ${REF} is also set in your environment; the stored key takes precedence.\n`)
   return 0
 }
@@ -155,19 +170,25 @@ async function usage(args: readonly string[]): Promise<number> {
   const key = (await storedKey()) ?? process.env[REF]?.trim()
   const root = baseURL(args)
   const state = new UsageState(new URL(root).host, [80, 95])
+  let account: ZeroboundsAccount | null = null
   if (key === undefined || key.length === 0) {
     state.setConnection(false, new URL(root).host)
   } else {
     try {
-      state.applyReport(await zbJson({ baseURL: root, apiKey: async () => key }, '/usage'))
+      const [report, me] = await Promise.all([
+        zbJson<Parameters<UsageState['applyReport']>[0]>({ baseURL: root, apiKey: () => Promise.resolve(key) }, '/usage'),
+        accountOf(root, key),
+      ])
+      state.applyReport(report)
+      account = me
     } catch (error) {
       process.stderr.write(`zb: ${llmErrorOf(error).message}\n`)
       return 1
     }
   }
   const snapshot: ZeroboundsUsageSnapshot = state.snapshot()
-  if (args.includes('--json')) process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`)
-  else process.stdout.write(`${usageReport(snapshot)}\n\n${statusLine(snapshot)}\n`)
+  if (args.includes('--json')) process.stdout.write(`${JSON.stringify({ ...snapshot, account }, null, 2)}\n`)
+  else process.stdout.write(`${account === null ? '' : `Signed in as ${accountLabel(account)}\n\n`}${usageReport(snapshot)}\n\n${statusLine(snapshot)}\n`)
   return snapshot.configured ? 0 : 1
 }
 

@@ -108,7 +108,7 @@ describe.skipIf(MODE === 'record')('web e2e: App-only desktop onboarding', () =>
 
   async function desktopPage(locale = ZH_BROWSER_LOCALE): Promise<Page> {
     const opened = await browser.newPage({ viewport: { width: 1280, height: 840 }, locale, reducedMotion: 'reduce' })
-    const welcome = connectDesktopWelcome(scaffold.baseUrl, '', (input, init) => {
+    const welcome = connectDesktopWelcome(scaffold.baseUrl, '', undefined, (input, init) => {
       const target = new URL(input)
       return scaffold.hostFetch(`${target.pathname}${target.search}`, init)
     })

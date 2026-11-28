@@ -6,6 +6,7 @@
  */
 
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
+import type { ZeroboundsAccount } from './types.ts'
 
 /** Default public endpoint. */
 export const DEFAULT_BASE_URL = 'https://chat.zerobounds.org/api/v1'
@@ -224,4 +225,52 @@ export interface WireSession {
   readonly calls: number
   readonly created_at: string
   readonly ended_at: string | null
+}
+
+/** `GET /me` response. */
+export interface WireMe {
+  readonly object: 'user'
+  readonly name: string | null
+  readonly email: string
+  readonly key: { readonly name: string; readonly prefix: string; readonly expires_at: string | null }
+}
+
+/**
+ * Read the signed-in account behind the connection's key (`GET /me`). Keys
+ * created by `zb login` answer 200; pasted or environment keys answer 403
+ * `sign_in_required`, which this returns as `null`.
+ * @param connection - endpoint and key resolver.
+ * @param signal - optional abort signal.
+ * @returns the account, or null for a key without a profile. Other failures throw.
+ */
+export async function fetchAccount(connection: ZeroboundsConnection, signal?: AbortSignal): Promise<ZeroboundsAccount | null> {
+  let body: unknown
+  try {
+    body = await zbJson<unknown>(connection, '/me', signal === undefined ? {} : { signal })
+  } catch (error) {
+    if (error instanceof ZeroboundsApiError && error.status === 403 && error.code === 'sign_in_required') return null
+    throw error
+  }
+  const text = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+  const record = (value: unknown): Record<string, unknown> | null =>
+    (typeof value === 'object' && value !== null ? value as Record<string, unknown> : null)
+  const me = record(body)
+  const key = record(me?.key)
+  const email = text(me?.email)
+  if (me === null || key === null || email === null) return null
+  const name = text(me.name)?.trim() ?? ''
+  return {
+    name: name.length > 0 ? name : null,
+    email,
+    key: { name: text(key.name) ?? '', prefix: text(key.prefix) ?? '', expiresAt: text(key.expires_at) },
+  }
+}
+
+/**
+ * The name to greet an account by: its name, else its email.
+ * @param account - the signed-in account.
+ * @returns display text.
+ */
+export function accountLabel(account: ZeroboundsAccount): string {
+  return account.name ?? account.email
 }

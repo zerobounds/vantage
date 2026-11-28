@@ -30,13 +30,14 @@ it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s packa
     DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
     DSH_DESKTOP_UPDATE_CHANNEL: 'stable',
     DSH_DESKTOP_BUILD_VERSION: version,
-    DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN: 'https://policy.example.com',
+    ZB_DESKTOP_UPDATE_URL: `https://updates.example.com/zb/mac-${arch}`,
     DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'Example Company (TEAMID1234)',
     DSH_DESKTOP_MACOS_TEAM_ID: 'TEAMID1234',
     APPLE_KEYCHAIN_PROFILE: 'channel-test',
   }, 'darwin', arch)
   expect(config.extraMetadata).toMatchObject({ version, dshDesktopUpdateChannel: 'stable' })
-  expect(config.publish).toEqual([{ provider: 'generic', url: `https://download.deepseek.com/dsh-desk/feeds/mac-${arch}/`, channel: 'stable' }])
+  expect(config.extraMetadata).toMatchObject({ zbDesktopUpdateFeedUrl: `https://updates.example.com/zb/mac-${arch}/` })
+  expect(config.publish).toEqual([{ provider: 'generic', url: `https://updates.example.com/zb/mac-${arch}/`, channel: 'stable' }])
 })
 
 it('accepts a stable prerelease in an unsigned Windows x64 configuration', () => {
@@ -52,4 +53,23 @@ it('accepts a stable prerelease in an unsigned Windows x64 configuration', () =>
   }, 'win32', 'x64')
   expect(config.extraMetadata).toMatchObject({ version })
   expect(config.publish).toBeNull()
+})
+
+it('builds Linux packages branded, unsigned, with updates off and the dsh tree unpacked for the bundled Node', () => {
+  const config = createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1' }, 'linux', 'x64')
+  expect(config).toMatchObject({
+    appId: 'org.zerobounds.harness',
+    productName: 'Zerobounds Harness',
+    protocols: [{ name: 'Zerobounds Harness', schemes: ['zb-harness'] }],
+    publish: null,
+    linux: { target: ['AppImage', 'tar.gz'], executableName: 'zerobounds-harness', category: 'Development' },
+  })
+  expect(config.copyright).toContain('Based on DeepSeek Harness (MIT), © DeepSeek')
+  expect(config.artifactName).toMatch(/^zerobounds-harness-/u)
+  expect(config.extraMetadata).toMatchObject({ zbDesktopUpdateFeedUrl: '', dshDesktopUpdateChannel: 'nightly' })
+  expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
+  expect(config.extraResources).toEqual(expect.arrayContaining([expect.objectContaining({ to: 'dsh' }), expect.objectContaining({ to: 'dsh/node_modules' })]))
+  expect(config.files).not.toEqual(expect.arrayContaining([expect.objectContaining({ to: 'dsh' })]))
+  expect(() => createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1', ZB_DESKTOP_UPDATE_URL: 'http://updates.example.com/' }, 'linux', 'x64'))
+    .toThrow('ZB_DESKTOP_UPDATE_URL')
 })

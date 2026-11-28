@@ -23,6 +23,8 @@ pnpm zb headless "summarize this repository"
 - `zb login --key` pastes an existing key (input hidden; `--key-stdin` reads it from stdin). `ZEROBOUNDS_API_KEY` in the environment also works.
 - The key is stored as `ZEROBOUNDS_API_KEY` in `~/.zerobounds/.credentials.yaml` (mode 600) and is never printed. `zb logout` removes it; revoke the key itself on the API keys page.
 - `ZEROBOUNDS_BASE_URL` overrides `https://chat.zerobounds.org/api/v1`. `DSH_HOME` overrides `~/.zerobounds`.
+- After a browser or device sign-in, `zb login` prints `Signed in as <name or email>.` and `zb usage` starts with the same line. Both come from `GET /me`, which answers only for keys made by sign-in; a pasted or environment key shows no account (the server answers 403 `sign_in_required`).
+- The Web UI and the desktop app show the signed-in account (name, email, **Sign out**) in the lower left of the sidebar. Sign out removes the stored key from this computer; in the desktop app it returns to the welcome window.
 
 ## Usage and limits
 
@@ -32,9 +34,55 @@ pnpm zb headless "summarize this repository"
 - `zb usage` prints the report without starting a session.
 - `/zb-sessions` lists your API sessions; `/zb-rate up|down [comment]` rates the conversation and closes its API session.
 
+## Desktop app (Linux)
+
+The desktop app (`apps/desktop`) is the same Web UI in an Electron window with its own Host process. It runs as its own program; `zb desktop` is not a way to start it. Build it inside the toolbox:
+
+```sh
+pnpm install
+pnpm run package:desktop:linux:x64        # unsigned AppImage + tar.gz; nothing is signed or published
+pnpm run package:desktop:linux:x64:dir    # only the unpacked directory
+```
+
+Artifacts land in `apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts/`:
+
+- `zerobounds-harness-<version>-linux-x86_64-unsigned.AppImage`
+- `zerobounds-harness-<version>-linux-x64-unsigned.tar.gz`
+- `linux-unpacked/zerobounds-harness` (the executable both are made from)
+
+Run it with `./zerobounds-harness-<version>-linux-x86_64-unsigned.AppImage`. Where FUSE is unavailable (some containers), add `--appimage-extract-and-run`.
+
+To add it to the application menu, copy the AppImage and icon somewhere stable and write a `.desktop` entry:
+
+```sh
+ART=apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts
+mkdir -p ~/Applications ~/.local/share/icons/hicolor/1024x1024/apps ~/.local/share/applications
+cp "$ART"/zerobounds-harness-*-linux-x86_64-unsigned.AppImage ~/Applications/zerobounds-harness.AppImage
+chmod +x ~/Applications/zerobounds-harness.AppImage
+cp apps/desktop/resources/icon.png ~/.local/share/icons/hicolor/1024x1024/apps/zerobounds-harness.png
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Zerobounds Harness' \
+  'GenericName=Agent workspace' 'Comment=Agent workspace for the Zerobounds models' \
+  "Exec=$HOME/Applications/zerobounds-harness.AppImage %U" 'Icon=zerobounds-harness' \
+  'Terminal=false' 'Categories=Development;' 'StartupWMClass=Zerobounds Harness' \
+  > ~/.local/share/applications/zerobounds-harness.desktop
+update-desktop-database ~/.local/share/applications 2>/dev/null || true
+```
+
+On first launch the welcome window offers **Sign in with Zerobounds** (the same code as `zb login`: system browser, PKCE, loopback callback, and a device code shown in the window when the callback cannot be used) or **Add API Key**. The key goes to `~/.zerobounds/.credentials.yaml` as `ZEROBOUNDS_API_KEY`, the store the CLI uses, so signing in with one signs in both. The Desktop profile lives in `~/.zerobounds/profiles/desktop`, Electron's data in `~/.config/Zerobounds Harness`. `ZEROBOUNDS_BASE_URL` in the environment points the app at another API root (the tests use the local mock).
+
+On Linux the Host runs under the bundled standalone Node (the same version as Electron's) instead of Electron's Node mode, because Electron's GLib breaks sharp's image processing; the packaged `dsh` tree is therefore unpacked from the ASAR archive.
+
+Development: `pnpm run dev:desktop` (build and launch) or `pnpm run start:desktop` (launch the last build).
+
+**Updates are off.** No feed is built in, the app never checks, and **Check for Updates…** says so. To turn them on later, package with `ZB_DESKTOP_UPDATE_URL=https://…/feed/` (a generic electron-updater feed, HTTPS only); the URL is sealed into the app, and `ZB_DESKTOP_UPDATE_URL` at launch overrides it.
+
+The Windows and macOS configurations are branded too (`org.zerobounds.harness`, Z icons), but they are not built or tested here.
+
 ## Privacy
 
-No telemetry, update checks, DeepSeek account, or DeepSeek web search are enabled. Model requests go only to the Zerobounds API. `web_fetch` fetches the pages the model asks for directly.
+No telemetry, product analytics, crash upload, update checks, DeepSeek account, or DeepSeek web search are enabled. Model requests go only to the Zerobounds API. `web_fetch` fetches the pages the model asks for directly.
+
+The desktop app also has DeepSeek's product-analytics exporter, mandatory-update policy service, embedded Platform pages and Feishu test sign-in turned off, and Chromium's spellcheck dictionary download disabled. Crash reports stay in the local logs directory. Network use that happens only when you ask for it: model calls and sign-in (Zerobounds), `web_fetch`, plugin installs (npm registry), the sidebar Browser tab, and the optional plugin-market bundle if you switch it on.
 
 ## Testing without the real API
 
@@ -43,7 +91,14 @@ No telemetry, update checks, DeepSeek account, or DeepSeek web search are enable
 ```sh
 node tools/zerobounds-mock/e2e.mjs          # CLI + headless end to end (run inside `unshare -rn` for no network)
 node tools/zerobounds-mock/web-smoke.mjs    # Web UI in headless Chromium
-pnpm exec vitest run packages/zerobounds apps/cli/tests/login.spec.ts
+pnpm exec vitest run packages/zerobounds apps/cli/tests apps/desktop apps/desktop-host apps/desktop-publisher
+
+# Desktop app in a loopback-only sandbox: Xvfb, the mock, a recording proxy, and a packet capture of
+# anything that tries to leave loopback (results in /tmp/zb-run: outbound.txt, proxy.jsonl).
+ZB_SANDBOX_UID=$(id -u) ZB_SANDBOX_GID=$(id -g) unshare -rnm tools/zerobounds-mock/desktop-sandbox.sh /tmp/zb-run \
+  node tools/zerobounds-mock/desktop-smoke.mjs --theme light   # add --executable <AppImage> for the package
 ```
+
+`desktop-smoke.mjs` signs in through the browser flow, chats, reads the usage pill and the account spot, opens Plugins, Settings, Check for Updates and About, signs out, and pastes a key. Screenshots go to `/tmp/zb-desktop-shots`.
 
 The upstream developer documentation under `docs/` still describes DeepSeek Harness.

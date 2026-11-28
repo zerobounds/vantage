@@ -1,53 +1,91 @@
 {
   "darwin:en-US": {
     "menu": [
-      { "label": "About DeepSeek Harness", "role": "about" },
-      { "type": "separator" }
+      {
+        "label": "About Zerobounds Harness",
+        "role": "about"
+      },
+      {
+        "type": "separator"
+      }
     ],
     "options": {
-      "applicationName": "DeepSeek Harness",
+      "applicationName": "Zerobounds Harness",
       "applicationVersion": "1.0.0",
       "version": "",
-      "copyright": "",
+      "copyright": "Based on DeepSeek Harness (MIT), © DeepSeek",
+      "credits": "Based on DeepSeek Harness (MIT), © DeepSeek",
+      "authors": [
+        "Zerobounds"
+      ],
+      "website": "https://chat.zerobounds.org",
       "iconPath": "<app icon>"
     }
   },
   "darwin:zh-CN": {
     "menu": [
-      { "label": "关于 DeepSeek Harness", "role": "about" },
-      { "type": "separator" }
+      {
+        "label": "关于 Zerobounds Harness",
+        "role": "about"
+      },
+      {
+        "type": "separator"
+      }
     ],
     "options": {
-      "applicationName": "DeepSeek Harness",
+      "applicationName": "Zerobounds Harness",
       "applicationVersion": "1.0.0",
       "version": "",
-      "copyright": "",
+      "copyright": "基于 DeepSeek Harness（MIT），© DeepSeek",
+      "credits": "基于 DeepSeek Harness（MIT），© DeepSeek",
+      "authors": [
+        "Zerobounds"
+      ],
+      "website": "https://chat.zerobounds.org",
       "iconPath": "<app icon>"
     }
   },
   "win32:zh-CN": {
     "menu": [
-      { "label": "关于 DeepSeek Harness" },
-      { "type": "separator" }
+      {
+        "label": "关于 Zerobounds Harness"
+      },
+      {
+        "type": "separator"
+      }
     ],
     "options": {
-      "applicationName": "DeepSeek Harness",
+      "applicationName": "Zerobounds Harness",
       "applicationVersion": "1.0.0",
       "version": "",
-      "copyright": "",
+      "copyright": "基于 DeepSeek Harness（MIT），© DeepSeek",
+      "credits": "基于 DeepSeek Harness（MIT），© DeepSeek",
+      "authors": [
+        "Zerobounds"
+      ],
+      "website": "https://chat.zerobounds.org",
       "iconPath": "<app icon>"
     }
   },
   "win32:en-US": {
     "menu": [
-      { "label": "About DeepSeek Harness" },
-      { "type": "separator" }
+      {
+        "label": "About Zerobounds Harness"
+      },
+      {
+        "type": "separator"
+      }
     ],
     "options": {
-      "applicationName": "DeepSeek Harness",
+      "applicationName": "Zerobounds Harness",
       "applicationVersion": "1.0.0",
       "version": "",
-      "copyright": "",
+      "copyright": "Based on DeepSeek Harness (MIT), © DeepSeek",
+      "credits": "Based on DeepSeek Harness (MIT), © DeepSeek",
+      "authors": [
+        "Zerobounds"
+      ],
+      "website": "https://chat.zerobounds.org",
       "iconPath": "<app icon>"
     }
   }

@@ -52,6 +52,8 @@ export const remoteDefaultResponses: RemoteTable = {
       resetCredits: null, lastTurn: null, level: 'ok', warning: null,
       statusLine: 'zb · not signed in (run zb login or set ZEROBOUNDS_API_KEY)', report: '', updatedAt: null, error: null,
     }),
+    // ui-zerobounds reads the signed-in account (GET /me) at apply, on focus and every 60 s.
+    'zerobounds/account': ok(null),
   },
   // Stream endpoints the roster opens later than boot; declared so a spec that forgets the script gets a stream miss.
   streams: [

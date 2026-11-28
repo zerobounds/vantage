@@ -20,10 +20,9 @@ import {
   resolveWindowsUpdatePublisher,
   scrubWindowsSigningEnvironment,
 } from './windows-sign.mjs'
-import { resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+import { resolveDesktopUpdateChannel } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
-import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
@@ -34,6 +33,22 @@ import {
   verifyMacOSAppUpdateConfig,
   writeMacOSAppUpdateConfig,
 } from './macos-app-update-config.mjs'
+
+/**
+ * Resolve the optional Zerobounds update feed sealed into a build.
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @returns {string | undefined} HTTPS feed URL with a trailing slash, or undefined (updates off).
+ */
+export function resolveZeroboundsUpdateFeed(env) {
+  const value = env.ZB_DESKTOP_UPDATE_URL?.trim() ?? ''
+  if (value === '') return undefined
+  let url
+  try { url = new URL(value) } catch { throw new Error('desktop package: ZB_DESKTOP_UPDATE_URL must be an absolute HTTPS URL') }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('desktop package: ZB_DESKTOP_UPDATE_URL must be an HTTPS URL without credentials, query, or fragment')
+  }
+  return url.href.endsWith('/') ? url.href : `${url.href}/`
+}
 
 /**
  * Create electron-builder configuration from one release environment.
@@ -66,7 +81,9 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  const policy = packagesMacOS && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
+  const packagesLinux = resolvedPlatform === 'linux'
+  // Zerobounds Harness has no mandatory-update policy service; DeepSeek's is never configured.
+  const policy = undefined
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -99,7 +116,10 @@ export function createElectronBuilderConfig(
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  // Automatic updates are off unless ZB_DESKTOP_UPDATE_URL names a generic electron-updater feed.
+  // The feed is sealed into the manifest; an empty value (the default) keeps updates off.
+  const updateFeed = resolveZeroboundsUpdateFeed(env)
+  const update = updateFeed === undefined ? undefined : { publicUrl: updateFeed, channel: resolveDesktopUpdateChannel(env) }
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
@@ -108,19 +128,27 @@ export function createElectronBuilderConfig(
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
-    protocols: [{ name: 'DeepSeek Harness', schemes: ['dsh'] }],
+    protocols: [{ name: 'Zerobounds Harness', schemes: ['zb-harness'] }],
     extraMetadata: {
+      name: 'zerobounds-harness',
+      productName: 'Zerobounds Harness',
+      description: 'Zerobounds Harness: an agent workspace for the Zerobounds models (based on DeepSeek Harness, MIT)',
+      author: { name: 'Zerobounds', email: 'support@zerobounds.org' },
+      homepage: 'https://chat.zerobounds.org',
+      // Electron reports this as the Wayland app_id, so the window joins its launcher entry.
+      desktopName: 'zerobounds-harness.desktop',
       dshDesktopAppId: appId,
-      dshDesktopUpdateChannel: update?.channel ?? 'nightly',
+      dshDesktopUpdateChannel: resolveDesktopUpdateChannel(env),
+      zbDesktopUpdateFeedUrl: update?.publicUrl ?? '',
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
-    productName: 'DeepSeek Harness',
-    // The default copyright uses author.name; this line names the product instead.
-    copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+    productName: 'Zerobounds Harness',
+    // The default copyright uses author.name; this line names the product and keeps the upstream notice.
+    copyright: `Copyright © ${new Date().getFullYear()} Zerobounds. Based on DeepSeek Harness (MIT), © DeepSeek.`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    artifactName: `zerobounds-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -152,13 +180,21 @@ export function createElectronBuilderConfig(
       'package.json',
       '!node_modules/**/*.{js,cjs,mjs,ts,cts,mts,css}.map',
       '!node_modules/**/*.tsbuildinfo',
-      { from: buildPaths.dsh, to: 'dsh', filter: ['**/*'] },
-      // electron-builder excludes a source directory's root node_modules.
-      { from: join(buildPaths.dsh, 'node_modules'), to: 'dsh/node_modules', filter: ['**/*'] },
+      // Linux runs the Host under the bundled standalone Node, which cannot read ASAR archives, so the
+      // dsh tree ships as a plain resources/dsh directory there (extraResources below).
+      ...(packagesLinux ? [] : [
+        { from: buildPaths.dsh, to: 'dsh', filter: ['**/*'] },
+        // electron-builder excludes a source directory's root node_modules.
+        { from: join(buildPaths.dsh, 'node_modules'), to: 'dsh/node_modules', filter: ['**/*'] },
+      ]),
     ],
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
+      ...(packagesLinux ? [
+        { from: buildPaths.dsh, to: 'dsh', filter: ['**/*'] },
+        { from: join(buildPaths.dsh, 'node_modules'), to: 'dsh/node_modules', filter: ['**/*'] },
+      ] : []),
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
@@ -169,7 +205,7 @@ export function createElectronBuilderConfig(
       // macOS matches the application locale against this bundle, not Electron Framework resources.
       extendInfo: {
         CFBundleLocalizations: ['en', 'zh_CN', 'ja', 'es', 'fr', 'de', 'ru', 'pt'],
-        NSMicrophoneUsageDescription: 'DeepSeek Harness uses your microphone to transcribe speech into message drafts.',
+        NSMicrophoneUsageDescription: 'Zerobounds Harness uses your microphone to transcribe speech into message drafts.',
       },
       // Ad-hoc signing keeps the modified Electron executable runnable without a Developer ID.
       identity: unsigned ? '-' : macOSSigning?.signingIdentity,
@@ -197,9 +233,6 @@ export function createElectronBuilderConfig(
         primaryRuntimeDestination = join(context.appOutDir, 'resources', 'runtime', 'primary-runtime')
         dshDestination = join(context.appOutDir, 'resources', 'app.asar.unpacked', 'dsh')
       }
-      if (policy === undefined) return
-      const { resolveDesktopPolicyConfig } = await import('../lib/types/mandatory-update-policy.js')
-      resolveDesktopPolicyConfig(policy)
     },
     afterPack: async context => {
       const { verifyDesktopRuntime } = await import('../lib/types/runtime-tree.js')
@@ -255,8 +288,27 @@ export function createElectronBuilderConfig(
       target: ['nsis'],
     },
     linux: {
+      icon: fileURLToPath(new URL('../resources/icon.png', import.meta.url)),
       category: 'Development',
-      target: ['AppImage'],
+      executableName: 'zerobounds-harness',
+      synopsis: 'Agent workspace for the Zerobounds models',
+      description: 'Zerobounds Harness: an agent workspace for the Zerobounds models. Based on DeepSeek Harness (MIT), © DeepSeek.',
+      maintainer: 'Zerobounds <support@zerobounds.org>',
+      vendor: 'Zerobounds',
+      // AppImage and tar.gz build without root and without system packaging tools.
+      target: ['AppImage', 'tar.gz'],
+      desktop: {
+        entry: {
+          Name: 'Zerobounds Harness',
+          GenericName: 'Agent workspace',
+          Comment: 'Agent workspace for the Zerobounds models',
+          StartupWMClass: 'Zerobounds Harness',
+          Keywords: 'AI;Agent;Zerobounds;',
+        },
+      },
+    },
+    appImage: {
+      artifactName: `zerobounds-harness-\${version}-linux-\${arch}${output.suffix}.AppImage`,
     },
     nsis: {
       uninstallDisplayName: '${productName}',

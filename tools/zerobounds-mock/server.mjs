@@ -16,9 +16,13 @@
  *   MOCK_REGION                   400 model_unavailable_in_region
  *   MOCK_END                      the model ends the conversation (meta.conversation_ended)
  *   MOCK_STREAM_ERROR             error chunk mid-stream
- * Test controls (no auth): GET /__mock/requests, POST /__mock/reset, POST /__mock/state {sessionUsed, weeklyUsed, keyUsed, resetCredits, tooManyKeys}
+ * Test controls (no auth): GET /__mock/requests, POST /__mock/reset, POST /__mock/state {sessionUsed, weeklyUsed, keyUsed, resetCredits, tooManyKeys, meName, meEmail}
+ *   POST /__mock/issue-key {client_name?}  mints a signed-in key without the browser (for UI tests); returns the token body
+ * Keys: the `--key` key is a "pasted" key (GET /me answers 403 sign_in_required). Every key
+ * /auth/token issues is a new "signed-in" key `zbt_signin_...` that works everywhere and gets
+ * 200 from GET /me. Issued keys survive /__mock/reset for the life of the process.
  * Sign-in (`zb login`), like lib/harness-login.ts on the real server:
- *   POST /api/v1/auth/start, POST /api/v1/auth/token (no auth); the issued key is the mock key.
+ *   POST /api/v1/auth/start, POST /api/v1/auth/token (no auth); each issues a new signed-in key.
  *   GET /connect/<token>?decision=approve|deny   stands in for the approval page: 302 to the loopback callback
  *   POST /__mock/device {user_code, decision}      approves or denies a device sign-in
  *   GET /connect/done                              the page the callback redirects to
@@ -54,7 +58,7 @@ function freshState() {
     sessionResets: new Date(now + 4 * 60 * 60_000).toISOString(),
     weeklyStarted: new Date(now - 2 * 86_400_000).toISOString(),
     weeklyResets: new Date(now + 5 * 86_400_000).toISOString(),
-    logins: [], tooManyKeys: false,
+    logins: [], tooManyKeys: false, meName: 'Mock User', meEmail: 'mock.user@example.com',
     sessions: new Map(), rateHits: 0, capacityHits: 0, messageSeq: 4100, requests: [], resets: [{ id: 12, granted_at: new Date(now - 86_400_000).toISOString(), used_at: null }],
   }
 }
@@ -100,10 +104,32 @@ async function readBody(req) {
   try { return JSON.parse(text) } catch { return null }
 }
 
-function authorized(req) {
+/** Keys issued by sign-in (`/auth/token`, `/__mock/issue-key`): key -> { name, prefix, expires_at }. */
+const issuedKeys = new Map()
+
+function requestKey(req) {
   const header = req.headers.authorization ?? ''
-  const key = header.startsWith('Bearer ') ? header.slice(7) : (req.headers['api-key'] ?? req.headers['x-api-key'])
-  return key === KEY
+  return header.startsWith('Bearer ') ? header.slice(7) : (req.headers['api-key'] ?? req.headers['x-api-key'])
+}
+
+function authorized(req) {
+  const key = requestKey(req)
+  return key === KEY || issuedKeys.has(key)
+}
+
+function issueKey(clientName) {
+  const apiKey = `zbt_signin_${randomBytes(18).toString('base64url')}`
+  const issued = { name: `Harness on ${clientName}`, prefix: apiKey.slice(0, 12), expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString() }
+  issuedKeys.set(apiKey, issued)
+  return { object: 'api_key', api_key: apiKey, ...issued }
+}
+
+function me(req, res) {
+  const key = issuedKeys.get(requestKey(req))
+  if (key === undefined) {
+    return error(res, 403, 'This key was pasted or set in the environment, so it has no profile. Sign in with zb login to see your account.', { code: 'sign_in_required' })
+  }
+  return json(res, 200, { object: 'user', name: state.meName, email: state.meEmail, key: { name: key.name, prefix: key.prefix, expires_at: key.expires_at } })
 }
 
 function textOf(content) {
@@ -343,7 +369,7 @@ async function authToken(req, res) {
   login.status = 'used'
   login.authCode = undefined
   if (state.tooManyKeys) return fail('too_many_keys', 'You have 10 active API keys. Revoke one on the API keys page, then run zb login again.', 409)
-  return json(res, 200, { object: 'api_key', api_key: KEY, name: `Harness on ${login.clientName}`, prefix: KEY.slice(0, 12), expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString() })
+  return json(res, 200, issueKey(login.clientName))
 }
 
 function connectPage(res, path, url) {
@@ -377,7 +403,13 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req)
       for (const key of ['sessionUsed', 'weeklyUsed', 'keyUsed', 'resetCredits']) if (typeof body?.[key] === 'number') state[key] = body[key]
       if (typeof body?.tooManyKeys === 'boolean') state.tooManyKeys = body.tooManyKeys
+      if (body?.meName === null || typeof body?.meName === 'string') state.meName = body.meName
+      if (typeof body?.meEmail === 'string') state.meEmail = body.meEmail
       return json(res, 200, { ok: true })
+    }
+    if (path === '/__mock/issue-key' && req.method === 'POST') {
+      const body = await readBody(req)
+      return json(res, 200, issueKey(String(body?.client_name ?? 'mock').slice(0, 60)))
     }
     if (path === '/__mock/device' && req.method === 'POST') {
       const body = await readBody(req)
@@ -397,6 +429,7 @@ const server = createServer(async (req, res) => {
     }
     const route = `${req.method} ${path.slice('/api/v1'.length)}`
     switch (route) {
+      case 'GET /me': record(req, null); return me(req, res)
       case 'GET /models': return json(res, 200, { object: 'list', data: MODELS })
       case 'GET /usage': return json(res, 200, usageBody())
       case 'GET /usage/resets': return json(res, 200, { object: 'list', data: state.resets.filter(r => !r.used_at).map(r => ({ ...r, object: 'usage.reset_credit' })), used: state.resets.filter(r => r.used_at).map(r => ({ ...r, object: 'usage.reset_credit' })) })

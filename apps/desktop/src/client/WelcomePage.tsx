@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/src/Toast.tsx'
 import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/src/StateDot.tsx'
-import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
-import type { WelcomeApi } from '../welcome-api.ts'
+import type { WelcomeApi, ZeroboundsAccountView as AccountView } from '../welcome-api.ts'
 
 type Page = 'entry' | 'key' | 'account'
+
+/** The Zerobounds Z mark (the same geometry as `FISH_LOGO_PATH` in the client primitives). */
+const Z_MARK_PATH = 'M0 0H720L478.534 241.466A85.5 58.5 0 0 0 483.601 312.103C509.228 333 545.632 333 590 333H720V468H0L306 162H0Z'
 
 /**
  * Render the standalone welcome flow using shell-owned operations and localized copy.
@@ -166,6 +168,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
 
   const phase = starting ? 'initializing' : attempt?.phase ?? 'failed'
   const waiting = phase === 'waiting-browser'
+  const deviceCode = waiting ? attempt?.userCode : undefined
   const failed = phase === 'expired' || phase === 'failed'
   const title = phase === 'initializing' ? m.welcomeAuthStarting
     : waiting ? m.welcomeAuthWaiting : phase === 'expired' ? m.welcomeAuthExpired
@@ -176,7 +179,11 @@ export function Welcome({ api }: { api: WelcomeApi }) {
     {expiryNotice && <Toast text={m.welcomeSessionExpired} onDone={() => { setExpiryNotice(false) }} />}
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby={heading}>
-      <img className="brand" src="assets/welcome-brand.svg" alt={m.welcomeBrand} width="472" height="40" />
+      <div className="brand" role="img" aria-label={m.welcomeBrand}>
+        <svg className="brand-mark" viewBox="0 0 720 468" aria-hidden="true"><path d={Z_MARK_PATH} /></svg>
+        <span className="brand-name" aria-hidden="true">Zerobounds</span>
+        <span className="brand-product" aria-hidden="true">Harness</span>
+      </div>
       <div id="tagline" className="tagline" hidden={page !== 'entry'}>
         <h1 id="welcome-heading"><span>{m.welcomeTaglineBefore}</span><em>{m.welcomeTaglineBrand}</em><span>{m.welcomeTaglineAfter}</span></h1>
         <p id="welcome-description">{m.welcomeDescription}</p>
@@ -194,7 +201,11 @@ export function Welcome({ api }: { api: WelcomeApi }) {
       <section id="auth-page" className={`key-heading ${waiting ? 'auth-waiting' : phase === 'expired' ? 'auth-expired' : ''}`}
         hidden={page !== 'account'} aria-live="polite">
         <h1 id="auth-status">{title}</h1>
-        <p id="auth-description" hidden={!waiting && phase !== 'expired'}>{waiting ? m.welcomeAuthWaitingDescription : m.welcomeAuthExpiredDescription}</p>
+        <p id="auth-description" hidden={(!waiting && phase !== 'expired') || deviceCode !== undefined}>{waiting ? m.welcomeAuthWaitingDescription : m.welcomeAuthExpiredDescription}</p>
+        {deviceCode !== undefined && <>
+          <p id="auth-device-description">{m.welcomeAuthDeviceCode.replace('{uri}', attempt?.verificationUri ?? '')}</p>
+          <p id="auth-device-code" className="device-code" aria-label={deviceCode}>{deviceCode}</p>
+        </>}
         <button id="auth-copy" className="copy-link" type="button" hidden={!waiting} disabled={!waiting || (copyState === 'busy' || copyState === 'copied')} onClick={() => { void copyLink() }}>
           {copyState === 'copied' ? m.welcomeAuthCopied : copyState === 'failed' ? m.welcomeAuthCopyFailed : m.welcomeAuthCopyLink}
         </button>

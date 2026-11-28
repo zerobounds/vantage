@@ -78,7 +78,8 @@ try {
   const hops = readFileSync(browserLog, 'utf8')
   check('zb login (browser): approve -> key saved with mode 600', r.code === 0 && /^Signed in\. Created API key "Harness on /u.test(r.out) && modeOf() === '600', `${r.out.trim()}\n${r.err.trim()}`)
   check('zb login (browser): prints the authorize URL and the callback 302s to /connect/done', /If your browser didn't open: http:\/\/127\.0\.0\.1:\d+\/connect\//u.test(r.err) && /302 http:\/\/127\.0\.0\.1:\d+\/callback -> redirect\n200 http:\/\/127\.0\.0\.1:\d+\/connect\/done\n/u.test(hops), hops.trim())
-  check('zb login never prints the key', !(r.out + r.err).includes(KEY))
+  check('zb login (browser) names the account from GET /me', r.out.includes('Signed in as Mock User.\n'), r.out.trim())
+  check('zb login never prints the key', !(r.out + r.err).includes(KEY) && !/zbt_signin_/u.test(r.out + r.err))
   const start = (await requests()).filter(q => q.path === '/api/v1/auth/start').at(-1)?.body ?? {}
   check('auth/start sends a loopback port, S256 challenge, state and host name', start.redirect_port >= 1024 && start.redirect_port <= 65535 && /^[A-Za-z0-9_-]{43}$/u.test(start.code_challenge) && typeof start.state === 'string' && typeof start.client_name === 'string', JSON.stringify({ ...start, state: '<state>', code_challenge: '<challenge>' }))
   writeFileSync(browserLog, '')
@@ -94,6 +95,11 @@ try {
     },
   })
   check('zb login --device: shows "Open <uri> and enter CODE", polls, saves the key', r.code === 0 && /Open http:\/\/127\.0\.0\.1:\d+\/connect and enter [A-Z]{4}-[A-Z]{4}\n/u.test(r.err) && r.out.startsWith('Signed in.'), `${r.err.trim()}\n${r.out.trim()}`)
+  check('zb login --device: prints "Signed in as <name>."', r.out.includes('Signed in as Mock User.\n'), r.out.trim())
+  r = await zb(['usage'])
+  check('zb usage (signed-in key) starts with a "Signed in as" header', r.code === 0 && r.out.startsWith('Signed in as Mock User\n\n') && r.out.includes('5-hour window'), r.out.split('\n')[0])
+  r = await zb(['usage', '--json'])
+  check('zb usage --json includes the account', r.code === 0 && JSON.parse(r.out).account?.email === 'mock.user@example.com')
   approved = false
   r = await zb(['login', '--device'], {
     onErr: (text) => {
@@ -108,9 +114,15 @@ try {
   check('zb login --key refuses a wrong key', r.code === 1 && /refused/u.test(r.err), r.err.trim())
   r = await zb(['login', '--key', '--key-stdin'], { input: KEY })
   check('zb login --key stores the key with mode 600', r.code === 0 && modeOf() === '600', `${r.out.trim()} (mode ${modeOf()})`)
+  check('zb login --key (pasted) prints no account line', !r.out.includes('Signed in as'), r.out.trim())
 
   r = await zb(['usage'])
   check('zb usage prints the report and status line', r.code === 0 && r.out.includes('5-hour window') && /zb · 5h /u.test(r.out), r.out.trim())
+  check('zb usage (pasted key, GET /me 403) shows no account header', !r.out.includes('Signed in as'))
+  r = await zb(['usage', '--json'])
+  check('zb usage --json (pasted key) has account: null', r.code === 0 && JSON.parse(r.out).account === null)
+  const meCalls = (await requests()).filter(q => q.path === '/api/v1/me')
+  check('GET /me never carries the key in the recorded request', meCalls.length > 0 && !JSON.stringify(meCalls).includes(KEY))
 
   r = await headless('Say hello')
   check('headless turn streams a reply', r.code === 0 && r.out.includes('Mock reply to: Say hello'), r.out.trim())

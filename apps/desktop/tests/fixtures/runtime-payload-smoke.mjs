@@ -1,7 +1,7 @@
 /** Exercise filtered Desktop native and HTML dependencies under its Electron Node runtime. */
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -108,6 +108,19 @@ function checkKoffi() {
 
 /** Encode and decode a pixel through the packaged libvips binary. */
 async function checkSharp() {
+  if (process.versions.electron !== undefined && process.platform === 'linux') {
+    // Electron's own GLib shadows libvips' on Linux and crashes sharp, so Zerobounds Harness runs the
+    // Linux Host under the bundled standalone Node; check sharp there (see linuxHostRuntime in src/main.ts).
+    const node = join(resourcesRuntime, 'primary-runtime', 'dependencies', 'node', 'bin', 'node')
+    const script = `const sharp = require(${JSON.stringify(requireRuntime.resolve('sharp'))});
+(async () => { const pixel = Buffer.from([17, 103, 231]);
+const png = await sharp(pixel, { raw: { width: 1, height: 1, channels: 3 } }).png().toBuffer();
+const decoded = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+if (decoded.info.width !== 1 || !decoded.data.equals(pixel)) process.exit(2) })().catch(() => process.exit(3))`
+    const { status } = spawnSync(node, ['-e', script], { stdio: 'inherit', env: { PATH: process.env.PATH ?? '' } })
+    assert.equal(status, 0, 'sharp must encode and decode under the bundled Node')
+    return
+  }
   const sharp = requireRuntime('sharp')
   const pixel = Buffer.from([17, 103, 231])
   const png = await sharp(pixel, { raw: { width: 1, height: 1, channels: 3 } }).png().toBuffer()

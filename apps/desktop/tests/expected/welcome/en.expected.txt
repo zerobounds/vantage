@@ -1,6 +1,6 @@
-DeepSeek Harness
-DeepSeek Harness
-Welcome to DeepSeek Harness
-Build potential. Explore intelligence.
-Sign in
+Zerobounds Harness
+Zerobounds Harness
+Welcome to Zerobounds Harness
+Agents on Zerobounds models.
+Sign in with Zerobounds
 Add API Key

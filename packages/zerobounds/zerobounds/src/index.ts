@@ -20,24 +20,25 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
 import type {} from '@deepseek-ai/dsh-commands'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
-import { CREDENTIALS_FILENAME, parseCredentialsDocument } from '@deepseek-ai/dsh-credentials-local'
+import { createHash } from 'node:crypto'
+import { CREDENTIALS_FILENAME, parseCredentialsDocument, writeStoredRef } from '@deepseek-ai/dsh-credentials-local'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { APP_IDENTITY, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { ZeroboundsAdapter } from './adapter.ts'
-import { DEFAULT_BASE_URL, normalizeBaseURL, zbJson, ZeroboundsApiError, ZeroboundsNoKeyError } from './api.ts'
+import { DEFAULT_BASE_URL, fetchAccount, normalizeBaseURL, zbJson, ZeroboundsApiError, ZeroboundsNoKeyError } from './api.ts'
 import type { WireResetResult, WireResets, WireSession, WireUsage, ZeroboundsConnection } from './api.ts'
 import { llmErrorOf } from './errors.ts'
 import { DEFAULT_THRESHOLDS, statusLine, turnLine, usageReport, utcLabel } from './format.ts'
 import { SessionLinks } from './sessions.ts'
-import type { ZeroboundsTurnUsage, ZeroboundsUsageSnapshot } from './types.ts'
+import type { ZeroboundsAccount, ZeroboundsSignOutResult, ZeroboundsTurnUsage, ZeroboundsUsageSnapshot } from './types.ts'
 import { UsageState } from './usage.ts'
 
 export type * from './types.ts'
 export { statusLine, turnLine, usageReport, untilLabel, utcLabel, judge } from './format.ts'
-export { DEFAULT_BASE_URL, zbJson, normalizeBaseURL, ZeroboundsApiError } from './api.ts'
+export { DEFAULT_BASE_URL, zbJson, normalizeBaseURL, ZeroboundsApiError, fetchAccount, accountLabel } from './api.ts'
 export { llmErrorOf } from './errors.ts'
 export { ZeroboundsAdapter, LATEST_MODEL } from './adapter.ts'
 export { UsageState } from './usage.ts'
@@ -96,6 +97,9 @@ export const Config: z<Config> = z.object({
 
 export const name = 'zerobounds'
 
+/** How long a `GET /me` answer is reused for the same key. */
+const ACCOUNT_MAX_AGE_MS = 5 * 60_000
+
 /** Result of spending a banked reset. */
 export interface ZeroboundsResetOutcome {
   readonly resetId: number
@@ -128,6 +132,9 @@ export class ZeroboundsService extends TypertRemoteService {
   private lastFetch = 0
   private inflight: Promise<ZeroboundsUsageSnapshot> | undefined
   private turnTotal: ZeroboundsTurnUsage | undefined
+  /** Last `GET /me` answer, keyed by a fingerprint of the key it was read with (never the key). */
+  private accountCache: { fingerprint: string; at: number; account: ZeroboundsAccount | null } | undefined
+  private accountInflight: Promise<ZeroboundsAccount | null> | undefined
 
   /**
    * @param ctx - Host context with `llm`.
@@ -224,6 +231,61 @@ export class ZeroboundsService extends TypertRemoteService {
       return this.state.snapshot()
     })().finally(() => { this.inflight = undefined })
     return this.inflight
+  }
+
+  /**
+   * The signed-in account behind the configured key (`GET /me`), for the
+   * account spot and `zb usage`. Keys created by `zb login` have one; pasted
+   * and environment keys answer 403 `sign_in_required`, shown as no account.
+   * Cached per key for {@link ACCOUNT_MAX_AGE_MS}; a different key reads
+   * again at once. Failures are logged and read as no account.
+   * @returns the account, or null when there is no key, no profile, or the read failed.
+   */
+  @Remote
+  async account(): Promise<ZeroboundsAccount | null> {
+    const connection = this.connection()
+    let key: string | undefined
+    try { key = await connection.apiKey() } catch (_unresolvable) { key = undefined }
+    if (key === undefined) { this.accountCache = undefined; return null }
+    const fingerprint = createHash('sha256').update(`${connection.baseURL}\n${key}`).digest('hex')
+    const cached = this.accountCache
+    if (cached?.fingerprint === fingerprint && Date.now() - cached.at < ACCOUNT_MAX_AGE_MS) return cached.account
+    this.accountInflight ??= (async () => {
+      let account: ZeroboundsAccount | null = null
+      try {
+        account = await fetchAccount({ baseURL: connection.baseURL, apiKey: () => Promise.resolve(key) })
+      } catch (error) {
+        console.debug(`zerobounds: account read failed: ${llmErrorOf(error).message}`)
+      }
+      this.accountCache = { fingerprint, at: Date.now(), account }
+      return account
+    })().finally(() => { this.accountInflight = undefined })
+    return this.accountInflight
+  }
+
+  /**
+   * Sign out on this computer: remove the stored `ZEROBOUNDS_API_KEY` from the
+   * managed credential store (the key itself stays valid until revoked on the
+   * API keys page), forget the cached account, and re-read usage.
+   * @returns whether a key was removed, whether one still resolves (environment), and the new usage.
+   */
+  @Remote
+  async signOut(): Promise<ZeroboundsSignOutResult> {
+    const ref = credentialRef(this.config.apiKeyEnv)
+    const credentials = this.ctx.get('credentials')
+    let removed: boolean
+    if (credentials !== undefined) {
+      const before = await credentials.describe(ref)
+      // Only the managed document (`file`) is removable; an environment key stays configured.
+      removed = before.configured && before.source === 'file'
+      await credentials.unset(ref)
+    } else {
+      removed = await writeStoredRef(join(resolveDshHome(), CREDENTIALS_FILENAME), ref, undefined)
+    }
+    this.accountCache = undefined
+    this.lastFetch = 0
+    const usage = await this.refresh()
+    return { removed, stillConfigured: usage.configured, usage }
   }
 
   /**

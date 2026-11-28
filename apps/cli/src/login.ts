@@ -38,6 +38,32 @@ export interface LoginIo {
   readonly openBrowser: (url: string) => Promise<boolean>
   /** Wait between device polls. */
   readonly sleep: (ms: number) => Promise<void>
+  /** Ends the sign-in early (Desktop's Cancel); the flow rejects with a {@link LoginCancelledError}. */
+  readonly signal?: AbortSignal
+  /** `User-Agent` for the sign-in requests; defaults to the zb CLI's. */
+  readonly userAgent?: string
+  /** Called once the device flow has a code to show, in addition to `say`. */
+  readonly showDeviceCode?: (userCode: string, verificationUri: string) => void
+}
+
+/** The sign-in was cancelled through {@link LoginIo.signal}. */
+export class LoginCancelledError extends LoginError {
+  constructor() {
+    super('Sign-in cancelled.')
+    this.name = 'LoginCancelledError'
+  }
+}
+
+function aborted(signal: AbortSignal | undefined): Promise<never> {
+  return new Promise((_, reject) => {
+    if (signal === undefined) return
+    if (signal.aborted) { reject(new LoginCancelledError()); return }
+    signal.addEventListener('abort', () => { reject(new LoginCancelledError()) }, { once: true })
+  })
+}
+
+function defaultUserAgent(): string {
+  return `zerobounds-harness/${getDshRuntimeVersion()} (+https://chat.zerobounds.org) zb-login`
 }
 
 interface ApiErrorBody { message?: string; code?: string | null }
@@ -60,15 +86,17 @@ export function pkcePair(): { verifier: string; challenge: string } {
   return { verifier, challenge }
 }
 
-async function post<T>(base: string, path: string, body: unknown): Promise<T> {
+async function post<T>(base: string, path: string, body: unknown, io?: Pick<LoginIo, 'signal' | 'userAgent'>): Promise<T> {
   let response: Response
   try {
     response = await fetch(`${base}${path}`, {
       method: 'POST', redirect: 'error',
-      headers: { 'user-agent': `zerobounds-harness/${getDshRuntimeVersion()} (+https://chat.zerobounds.org) zb-login`, 'content-type': 'application/json', accept: 'application/json' },
+      ...(io?.signal === undefined ? {} : { signal: io.signal }),
+      headers: { 'user-agent': io?.userAgent ?? defaultUserAgent(), 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(body),
     })
   } catch (cause) {
+    if (io?.signal?.aborted === true) throw new LoginCancelledError()
     throw new LoginError(`Could not reach ${new URL(base).origin}: ${cause instanceof Error ? cause.message : String(cause)}`)
   }
   const text = await response.text()
@@ -175,7 +203,7 @@ export async function browserLogin(base: string, io: LoginIo): Promise<IssuedKey
   try {
     const started = await post<{ method: string; authorize_url?: string; expires_in?: number } & DeviceStart>(base, '/auth/start', {
       client_name: hostname(), redirect_port: port, code_challenge: challenge, state,
-    })
+    }, io)
     if (started.method !== 'browser' || typeof started.authorize_url !== 'string') {
       server.close()
       return await pollDevice(base, started, io)
@@ -191,8 +219,8 @@ export async function browserLogin(base: string, io: LoginIo): Promise<IssuedKey
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new LoginError(`Timed out after ${Math.round(seconds / 60)} minutes waiting for the browser. Run zb login again.`)) }, seconds * 1000)
     })
-    const code = await Promise.race([callback, timeout])
-    return issued(await post<TokenResponse>(base, '/auth/token', { grant_type: 'authorization_code', code, code_verifier: verifier }))
+    const code = await Promise.race([callback, timeout, aborted(io.signal)])
+    return issued(await post<TokenResponse>(base, '/auth/token', { grant_type: 'authorization_code', code, code_verifier: verifier }, io))
   } catch (error) {
     throw toLoginError(error)
   } finally {
@@ -231,12 +259,13 @@ async function pollDevice(base: string, started: DeviceStart, io: LoginIo): Prom
   }
   io.say(`Open ${started.verification_uri} and enter ${started.user_code}`)
   io.say('Waiting for you to approve the sign-in…')
+  io.showDeviceCode?.(started.user_code, started.verification_uri)
   let interval = Math.max(1, started.interval ?? 5) * 1000
   const deadline = Date.now() + (started.expires_in ?? 600) * 1000
   while (Date.now() < deadline) {
-    await io.sleep(interval)
+    await Promise.race([io.sleep(interval), aborted(io.signal)])
     try {
-      return issued(await post<TokenResponse>(base, '/auth/token', { grant_type: 'device_code', device_code: started.device_code }))
+      return issued(await post<TokenResponse>(base, '/auth/token', { grant_type: 'device_code', device_code: started.device_code }, io))
     } catch (error) {
       if (error instanceof AuthHttpError && error.code === 'authorization_pending') continue
       if (error instanceof AuthHttpError && error.code === 'slow_down') { interval += 5000; continue }
@@ -254,7 +283,7 @@ async function pollDevice(base: string, started: DeviceStart, io: LoginIo): Prom
  */
 export async function deviceLogin(base: string, io: LoginIo): Promise<IssuedKey> {
   try {
-    return await pollDevice(base, await post<DeviceStart>(base, '/auth/start', { client_name: hostname() }), io)
+    return await pollDevice(base, await post<DeviceStart>(base, '/auth/start', { client_name: hostname() }, io), io)
   } catch (error) {
     throw toLoginError(error)
   }

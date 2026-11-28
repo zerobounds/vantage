@@ -2,7 +2,9 @@
 description: "Desktop runs the Harness workspace in a native application. This reference covers application behavior, development and integration; the packaging, Windows signing and publication guides own build and release operations."
 ---
 
-# DeepSeek Harness Desktop
+# Zerobounds Harness Desktop
+
+> Zerobounds Harness fork: Linux builds (`pnpm run package:linux:x64`), Zerobounds sign-in, updates off and no analytics are described in the [root README](../../README.md#desktop-app-linux). The rest of this file is the upstream DeepSeek Harness reference; where it mentions DeepSeek accounts, Platform pages, product analytics, the mandatory-update policy or DeepSeek's download feed, those parts are turned off here.
 
 English | [中文](README.zh.md)
 

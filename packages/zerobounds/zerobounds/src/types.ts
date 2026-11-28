@@ -66,3 +66,34 @@ export interface ZeroboundsUsageSnapshot {
   /** Last refresh failure, already worded for people; null after a success. */
   readonly error: string | null
 }
+
+/** The API key a signed-in account is using, as `GET /me` describes it (never the key itself). */
+export interface ZeroboundsAccountKey {
+  /** Key name, e.g. `Harness on laptop`. */
+  readonly name: string
+  /** First characters of the key, for recognizing it on the API keys page. */
+  readonly prefix: string
+  /** ISO expiry; null when the key does not expire. */
+  readonly expiresAt: string | null
+}
+
+/**
+ * The signed-in account from `GET /me`. Only keys created by the browser or
+ * device sign-in (`zb login`) have one; pasted and environment keys do not.
+ */
+export interface ZeroboundsAccount {
+  /** Display name; null when the account has none (show the email instead). */
+  readonly name: string | null
+  readonly email: string
+  readonly key: ZeroboundsAccountKey
+}
+
+/** Outcome of signing out from the Web UI. */
+export interface ZeroboundsSignOutResult {
+  /** Whether a stored key was removed from the credential store. */
+  readonly removed: boolean
+  /** Whether a key still resolves afterwards (e.g. ZEROBOUNDS_API_KEY in the environment). */
+  readonly stillConfigured: boolean
+  /** Usage after signing out. */
+  readonly usage: ZeroboundsUsageSnapshot
+}

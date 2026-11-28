@@ -95,7 +95,8 @@
       // The example mods are source-only plugin entries; a source launch resolves the package subpath here.
       "@deepseek-ai/dsh-experimental-claude-code-mods/examples/*": ["./packages/experimental/claude-code-mods/examples/*"],
       "@zerobounds/zb/profile-boot": ["./apps/cli/src/profile-boot.ts"],
-      "@deepseek-ai/dsh/lib/bin.js": ["./apps/cli/src/bin.ts"],
+      "@zerobounds/zb/lib/bin.js": ["./apps/cli/src/bin.ts"],
+      "@zerobounds/zb/login": ["./apps/cli/src/login.ts"],
       "@deepseek-ai/dsh-browser-use": ["./packages/browser-use/browser-use/src/index.ts"],
       "@deepseek-ai/dsh-browser-use/types": ["./packages/browser-use/browser-use/src/types.ts"],
       "@deepseek-ai/dsh-experimental-browser-use-runtime": ["./packages/experimental/browser-use-runtime/src/index.ts"],

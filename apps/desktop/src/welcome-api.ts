@@ -17,6 +17,18 @@ export const WELCOME_IPC = {
   takeNotice: 'dsh-welcome:take-notice',
 } as const
 
+/** One sign-in attempt as the welcome renderer sees it, plus the device-code fallback fields. */
+export type ZeroboundsAttemptView = NonNullable<AccountView['attempt']> & {
+  /** Short code to type at {@link verificationUri} when the browser callback is unavailable. */
+  readonly userCode?: string
+  readonly verificationUri?: string
+}
+
+/** Account snapshot sent to the welcome window; it never carries the API key. */
+export interface ZeroboundsAccountView extends AccountView {
+  readonly attempt: ZeroboundsAttemptView | null
+}
+
 /** Credential writes return a safe outcome without exposing Host diagnostics. */
 export type WelcomeSaveResult = { readonly ok: true } | { readonly ok: false }
 
@@ -34,14 +46,14 @@ export interface WelcomeOperations {
   /** @returns the pending notification, clearing it before another renderer can receive it. */
   takeNotice(): Promise<WelcomeNotice | undefined>
   /** @returns account state after starting a login attempt. */
-  startSignIn(): Promise<AccountView>
+  startSignIn(): Promise<ZeroboundsAccountView>
   /** @param id - attempt to cancel. @returns the settled state. */
-  cancelSignIn(id: SignInAttemptId): Promise<AccountView>
+  cancelSignIn(id: SignInAttemptId): Promise<ZeroboundsAccountView>
   /** @param id - current waiting attempt whose authorization URL is copied to the system clipboard. */
   copySignInLink(id: SignInAttemptId): Promise<void>
 
   /**
-   * Store the official provider's key before entering the workspace.
+   * Store the Zerobounds API key before entering the workspace.
    * @param value - validated, trimmed API key.
    * @returns whether the write completed, without private error details.
    */
@@ -56,7 +68,7 @@ export interface WelcomeOperations {
 /** The renderer receives localized copy, login operations, and safe account snapshots. */
 export type WelcomeApi = DesktopLocale & WelcomeOperations & {
   /** @param listener - safe account snapshot recipient. @returns subscription disposer. */
-  onAccountState(listener: (state: AccountView) => void): () => void
+  onAccountState(listener: (state: ZeroboundsAccountView) => void): () => void
 }
 
 /** Authentication facts supplied at cold start or after a completed sign-out. */

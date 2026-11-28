@@ -1,11 +1,12 @@
 {
   "name": "@deepseek-ai/dsh-desktop",
-  "description": "Electron desktop shell for a bundled dsh runtime and external plugins",
+  "description": "Zerobounds Harness desktop app: the Electron shell for the bundled zb runtime (based on DeepSeek Harness, MIT)",
+  "productName": "Zerobounds Harness",
   "version": "0.2.3-alpha.2",
   "private": true,
   "license": "MIT",
   "author": {
-    "name": "Hangzhou DeepSeek Artificial Intelligence Co., Ltd."
+    "name": "Zerobounds"
   },
   "type": "module",
   "main": "lib/main.js",
@@ -39,6 +40,8 @@
     "package:win:x64": "tsx scripts/package-target.ts win-x64",
     "package:win:x64:unsigned": "tsx scripts/package-target.ts win-x64 --unsigned",
     "package:win:x64:dir": "tsx scripts/package-target.ts win-x64 --dir",
+    "package:linux:x64": "tsx scripts/package-target.ts linux-x64 --unsigned",
+    "package:linux:x64:dir": "tsx scripts/package-target.ts linux-x64 --unsigned --dir",
     "upload:mac:arm64": "tsx scripts/upload-target.ts mac-arm64",
     "upload:mac:x64": "tsx scripts/upload-target.ts mac-x64",
     "upload:win:x64": "tsx scripts/upload-target.ts win-x64",
@@ -96,6 +99,7 @@
     "@deepseek-ai/dsh-util-file-drag": "workspace:*",
     "@deepseek-ai/dsh-client-ui-file-actions": "workspace:*",
     "tencentcloud-sdk-nodejs-teo": "4.1.330",
-    "@deepseek-ai/dsh-desktop-publisher": "workspace:*"
+    "@deepseek-ai/dsh-desktop-publisher": "workspace:*",
+    "@zerobounds/zb": "workspace:*"
   }
 }

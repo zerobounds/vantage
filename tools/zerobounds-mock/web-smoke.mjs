@@ -2,13 +2,16 @@
 /**
  * Browser smoke test of `zb web` against the local Zerobounds mock: the
  * usage pill renders, a chat turn streams, `/usage` prints the report, and the
- * pill turns amber past 80%. Writes screenshots to $ZB_SMOKE_OUT (default /tmp).
+ * pill turns amber past 80%, and the sidebar account spot (GET /me) shows the
+ * signed-in account and signs out. Writes screenshots to $ZB_SMOKE_OUT
+ * (default /tmp) and the account screenshots to $ZB_ACCOUNT_SHOTS (default
+ * /tmp/zb-desktop-shots).
  * Needs a built tree and a Playwright Chromium in ~/.cache/ms-playwright.
  *
  * Usage: node tools/zerobounds-mock/web-smoke.mjs
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,6 +36,13 @@ const check = (name, ok, detail = '') => { results.push(ok); console.log(`${ok ?
 const mock = spawn(process.execPath, [join(ROOT, 'tools/zerobounds-mock/server.mjs'), '--port', '0', '--key', KEY], { stdio: ['ignore', 'pipe', 'inherit'] })
 const base = await new Promise(resolve => mock.stdout.on('data', d => { const m = /listening on (\S+)/u.exec(String(d)); if (m) resolve(m[1]) }))
 const mockRoot = base.replace('/api/v1', '')
+// A key from the (mock) browser sign-in, stored as `zb login` stores it, so GET /me has a profile.
+// ZEROBOUNDS_API_KEY stays set to the pasted key; the stored key takes precedence until sign-out.
+const signedIn = (await (await fetch(`${mockRoot}/__mock/issue-key`, { method: 'POST', body: '{"client_name":"web-smoke"}' })).json()).api_key
+const credentials = join(home, '.credentials.yaml')
+writeFileSync(credentials, `version: 1\nrefs:\n  ZEROBOUNDS_API_KEY: ${signedIn}\n`, { mode: 0o600 })
+const SHOTS = process.env.ZB_ACCOUNT_SHOTS ?? '/tmp/zb-desktop-shots'
+mkdirSync(SHOTS, { recursive: true })
 const web = spawn(process.execPath, [join(ROOT, 'apps/cli/lib/bin.js'), 'web', '--patch', join(ROOT, 'apps/web/tests/pin-browse-picker.overlay.yml'), '--no-open', '--port', '0'], {
   cwd: work, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: join(fakeHome, '.config'), DSH_HOME: home, ZEROBOUNDS_API_KEY: KEY, ZEROBOUNDS_BASE_URL: base },
@@ -40,7 +50,7 @@ const web = spawn(process.execPath, [join(ROOT, 'apps/cli/lib/bin.js'), 'web', '
 let webErr = ''
 web.stderr.on('data', d => { webErr += d })
 const url = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error(`web did not start: ${webErr}`)), 90_000)
+  const timer = setTimeout(() => { web.kill(); mock.kill(); reject(new Error(`web did not start: ${webErr}`)) }, 90_000)
   web.stdout.on('data', d => { const m = /(http:\/\/127\.0\.0\.1:\d+\/\?token=\S+)/u.exec(String(d)); if (m) { clearTimeout(timer); resolve(m[1]) } })
 })
 console.log(`web started (${url.replace(/token=\S+/u, 'token=<redacted>')})`)
@@ -114,7 +124,17 @@ try {
     } else {
       await pill.waitFor({ timeout: 60_000 }).catch(() => {})
     }
+    const spot = page.locator('[data-zerobounds-account="wide"]')
+    const shown = await spot.waitFor({ timeout: 30_000 }).then(() => true, () => false)
+    const spotText = shown ? await spot.innerText() : ''
+    check(`sidebar account spot shows the name and email (${scheme})`, shown && spotText.includes('Mock User') && spotText.includes('mock.user@example.com'), spotText.replaceAll('\n', ' | '))
     await page.screenshot({ path: join(OUT, `zb-web-${scheme}.png`) })
+    await page.screenshot({ path: join(SHOTS, `web-account-${scheme}.png`) })
+    if (scheme === 'dark' && shown) {
+      await spot.getByRole('button', { name: 'Sign out' }).click()
+      const gone = await spot.waitFor({ state: 'detached', timeout: 15_000 }).then(() => true, () => false)
+      check('Sign out hides the account spot and removes the stored key', gone && !readFileSync(credentials, 'utf8').includes(signedIn))
+    }
     check(`no page errors (${scheme})`, errors.length === 0, errors.join('; '))
     await page.close()
   }

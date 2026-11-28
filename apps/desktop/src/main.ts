@@ -5,7 +5,7 @@ import { configurationFailure, channelSaveFailure, configurationMessage } from '
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { DesktopUpdateSettings } from './update-settings.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
-import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
+import type { ProductEventMap } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -51,6 +51,8 @@ import { runOperationReportJob, type OperationReportJobResult } from './operatio
 import { openWelcomeWindow } from './welcome-window.ts'
 import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
+import { ZEROBOUNDS_DEFAULT_BASE_URL } from './zerobounds-account.ts'
+import { resolveDesktopUpdateFeed } from './update-feed.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
@@ -186,6 +188,19 @@ function reportFatal(error: unknown, source: CrashReportSource): void {
   })
 }
 
+/**
+ * Chromium downloads Hunspell dictionaries from a Google CDN the first time spellchecking runs
+ * on Linux and Windows. Every session, including browser-guest partitions, keeps it off and points
+ * the download base at a closed loopback port.
+ * @param target - session to configure.
+ */
+function disableSpellcheckDownloads(target: Electron.Session): void {
+  target.setSpellCheckerEnabled(false)
+  if (process.platform !== 'darwin') target.setSpellCheckerDictionaryDownloadURL('http://127.0.0.1:9/')
+}
+app.on('session-created', disableSpellcheckDownloads)
+void app.whenReady().then(() => { disableSpellcheckDownloads(session.defaultSession) })
+
 protocol.registerSchemesAsPrivileged([{
   scheme: SCHEME,
   privileges: {
@@ -213,8 +228,26 @@ function runtimeResources(): RuntimeResources {
     ?? (development ? join(app.getAppPath(), 'node_modules', 'pnpm', 'bin', 'pnpm.mjs')
       : join(process.resourcesPath, 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'))
   const dsh = (development ? process.env.DSH_DESKTOP_DSH_DIR : undefined)
-    ?? (development ? join(app.getAppPath(), '.desktop-build', 'development', 'project') : join(app.getAppPath(), 'dsh'))
+    ?? (development ? join(app.getAppPath(), '.desktop-build', 'development', 'project')
+      // Linux keeps the dsh tree outside the ASAR archive (see linuxHostRuntime).
+      : process.platform === 'linux' ? join(process.resourcesPath, 'dsh') : join(app.getAppPath(), 'dsh'))
   return { node, nodeBin, pnpm, dsh }
+}
+
+/**
+ * The Node executable and dsh directory the Host runs from. On Linux the Host runs under the bundled
+ * standalone Node (the same version as Electron's) instead of Electron's Node mode: Electron's
+ * binary loads the system GLib, whose symbols then shadow the GLib inside sharp's libvips and crash
+ * image processing (sharp warns "Binaries provided by Electron for use on Linux may be incompatible").
+ * A standalone Node cannot read ASAR archives, so Linux packages ship the dsh tree as a plain
+ * resources/dsh directory.
+ * @param resources - Electron runtime resources.
+ * @param primaryRuntime - bundled primary-runtime payload carrying Node.
+ * @returns the Host executable and runtime directory.
+ */
+function linuxHostRuntime(resources: RuntimeResources, primaryRuntime: string): [node: string, dsh: string] {
+  if (process.platform !== 'linux' || process.env.ZB_DESKTOP_HOST_ELECTRON_NODE === '1') return [resources.node, resources.dsh]
+  return [join(primaryRuntime, 'dependencies', 'node', 'bin', 'node'), resources.dsh]
 }
 
 function developmentPrimaryRuntime(): string {
@@ -248,17 +281,18 @@ function chromeFallbackFill(): string {
 }
 
 /**
- * Add the effective Desktop palette to a Platform authorization URL so the
- * login page opens in the application's theme. `system` resolves through
- * `nativeTheme.shouldUseDarkColors`, which follows the theme source the
- * application preload publishes.
- * @param authorizeUrl - validated Platform authorization URL.
- * @returns the authorization URL carrying `theme=light` or `theme=dark`.
+ * Zerobounds API root for sign-in: `ZEROBOUNDS_BASE_URL` (as for `zb login`
+ * and the Host's provider), otherwise https://chat.zerobounds.org/api/v1.
+ * @returns the configured API root.
  */
-function platformLoginUrl(authorizeUrl: string): string {
-  const url = new URL(authorizeUrl)
-  url.searchParams.set('theme', nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
-  return url.href
+function zeroboundsBaseURL(): string {
+  const configured = process.env.ZEROBOUNDS_BASE_URL?.trim()
+  return configured === undefined || configured === '' ? ZEROBOUNDS_DEFAULT_BASE_URL : configured
+}
+
+/** @returns the packaged (or development) Z mark used as the Linux window icon. */
+function linuxWindowIcon(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(app.getAppPath(), 'resources', 'icon.png')
 }
 
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
@@ -285,6 +319,8 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       visualEffectState: 'active' as const,
       backgroundColor: '#00000000',
     } : {}),
+    // Linux has no application bundle icon; the window carries the Z mark itself.
+    ...(process.platform === 'linux' ? { icon: linuxWindowIcon() } : {}),
     webPreferences: {
       preload,
       nodeIntegration: false,
@@ -293,6 +329,8 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       webSecurity: true,
       webviewTag: primary,
       devTools: true,
+      // Chromium's spellchecker downloads Hunspell dictionaries from Google's CDN; keep it off.
+      spellcheck: false,
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -473,7 +511,7 @@ async function main(): Promise<void> {
   // chrome and its content never mix languages.
   const showAbout = async (): Promise<void> => {
     await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
-      detail: formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() }),
+      detail: `${formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() })}\n${locale.messages.aboutCopyright}`,
       buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
   }
   const commandManager = new DesktopCommandManager({
@@ -492,16 +530,10 @@ async function main(): Promise<void> {
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
   let injections: readonly unknown[] = []
   let welcomeBackend: DesktopWelcomeBackend | undefined
-  let reportedLaunch = false
-  let analyticsEnabled = false
-  const track = async <K extends keyof ProductEventMap>(eventName: K, attributes: ProductEventMap[K]): Promise<void> => {
-    const event = { eventName, attributes, timestamp: Date.now() } as ProductEvent
-    try {
-      if (analyticsEnabled) await welcomeBackend?.report(event)
-    } catch (_error) { /* Analytics cannot interrupt native actions. */ }
-  }
+  // Zerobounds Harness collects no product analytics; the former event sites call this no-op.
+  const analyticsEnabled = false
+  const track = async <K extends keyof ProductEventMap>(_eventName: K, _attributes: ProductEventMap[K]): Promise<void> => {}
   let stopAccount: (() => void) | undefined
-  let openedAttempt: string | undefined
   let returnedAttempt: string | undefined
   let pendingWelcomeNotice: WelcomeNotice | undefined
   let previousAccountStatus: string | undefined
@@ -533,7 +565,7 @@ async function main(): Promise<void> {
     owner => isMandatory() || updateOverlays.input(owner).blocked)
   const backend = new DesktopBackendController((onFailure) => {
     const hostInspectPort = developmentHostInspectPort(development)
-    const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
+    const host = new DesktopHostProcess(...linuxHostRuntime(resources, primaryRuntime), activeProject,
       hostInspectPort, { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() }, onFailure,
       primaryRuntime,
       resources, (next) => { platformView.setSession(next) }, (record) => {
@@ -552,19 +584,18 @@ async function main(): Promise<void> {
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
         injections = ready.injections
-        welcomeBackend = connectDesktopWelcome(ready.url, cookie)
-        analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
-        if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
+        welcomeBackend = connectDesktopWelcome(ready.url, cookie, {
+          baseURL: zeroboundsBaseURL,
+          // The sign-in flow opens chat.zerobounds.org itself, the same way `zb login` does.
+          openExternal: url => shell.openExternal(url),
+          userAgent: `zerobounds-harness-desktop/${app.getVersion()} (+https://chat.zerobounds.org)`,
+        })
         stopAccount?.()
         const accountBackend = welcomeBackend.account
         stopAccount = accountBackend.watch((state) => {
           if (quitting) return
           if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
           const attempt = state.attempt
-          if (attempt?.phase === 'waiting-browser' && attempt.authorizeUrl !== undefined && openedAttempt !== attempt.id) {
-            openedAttempt = attempt.id
-            void shell.openExternal(platformLoginUrl(attempt.authorizeUrl)).catch(() => undefined)
-          }
           if ((attempt?.phase === 'failed' || attempt?.phase === 'expired') && returnedAttempt !== attempt.id) {
             returnedAttempt = attempt.id
             focusPrimaryWindow()
@@ -598,10 +629,9 @@ async function main(): Promise<void> {
             const state = await accountBackend.state()
             if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
           }).catch(() => undefined)
-        }, (enabled) => { analyticsEnabled = enabled })
+        })
       },
       stop: async () => {
-        analyticsEnabled = false
         stopAccount?.()
         try { await host.stop(requireCleanStop) }
         catch (error) {
@@ -708,6 +738,9 @@ async function main(): Promise<void> {
     packagedChannel, changing: false,
     ...(initialChannel.kind === 'error' ? { error: configurationFailure(initialChannel.error) } : {}) }
   const updateChannel = initialChannel.kind === 'ready' ? initialChannel.channel : packagedChannel
+  // Updates are off unless a feed is configured (see update-feed.ts); then they use a generic feed.
+  const updateFeed = app.isPackaged ? resolveDesktopUpdateFeed(manifest, process.env) : undefined
+  const updatesEnabled = updateFeed !== undefined
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
     async () => {
@@ -763,9 +796,11 @@ async function main(): Promise<void> {
       }
       return true
     },
-    undefined, undefined, undefined,
+    undefined, () => updatesEnabled, undefined,
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
     updateChannel,
+    undefined,
+    updateFeed,
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
@@ -874,9 +909,10 @@ async function main(): Promise<void> {
     catch { event.returnValue = null }
   })
   ipcMain.handle(PLATFORM_IPC.open, (event, page: unknown, bounds: unknown) => {
-    const owner = assertMainApplication(event)
-    if (page !== 'usage' && page !== 'top-up') throw new Error('Invalid Platform page')
-    return platformView.open(owner, page, platformBounds(bounds))
+    assertMainApplication(event)
+    void page; void bounds
+    // The embedded DeepSeek Platform pages (usage, top-up) are not part of Zerobounds Harness.
+    throw new Error('Platform pages are unavailable')
   })
   ipcMain.handle(PLATFORM_IPC.bounds, (event, bounds: unknown) => {
     assertMainApplication(event)
@@ -1012,6 +1048,12 @@ async function main(): Promise<void> {
   let policyAuthenticationQueued = false
   /** Present check results only while their captured channel revision remains current. */
   const openUpdatePrompt = (manual = false): Promise<void> => {
+    if (!updatesEnabled) {
+      return ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
+        message: locale.messages.updatesOff,
+        detail: formatDesktopMessage(locale.messages.updateCurrentDetail, { version: app.getVersion() }),
+        buttons: [locale.messages.updateAcknowledge], cancelId: 0 }).then(() => {})
+    }
     if (channelState?.error !== undefined) {
       return showConfigurationError()
     }
@@ -1151,6 +1193,7 @@ async function main(): Promise<void> {
   }
 
   const automaticCheck = (): void => {
+    if (!updatesEnabled) return
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
     if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
   }
@@ -1168,7 +1211,10 @@ async function main(): Promise<void> {
     applicationVersion: app.getVersion(),
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
-    copyright: '',
+    copyright: currentDesktopLocale().messages.aboutCopyright,
+    credits: currentDesktopLocale().messages.aboutCopyright,
+    authors: ['Zerobounds'],
+    website: 'https://chat.zerobounds.org',
     iconPath: applicationIconPath,
   })
   // A custom application menu replaces Electron's default menu, so macOS needs
@@ -1432,7 +1478,7 @@ async function main(): Promise<void> {
           if (state?.attempt?.id !== id || state.attempt.phase !== 'waiting-browser' || state.attempt.authorizeUrl === undefined) {
             throw new Error('desktop welcome: login link is unavailable')
           }
-          await clipboard.writeText(platformLoginUrl(state.attempt.authorizeUrl))
+          await clipboard.writeText(state.attempt.authorizeUrl)
         },
         saveApiKey: async (apiKey) => {
           if (backend.host === undefined || welcomeBackend === undefined) return { ok: false }
@@ -1496,10 +1542,10 @@ async function main(): Promise<void> {
     window.focus()
   }
 
-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
+  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('zb-harness')
   app.on('open-url', (event, url) => {
     event.preventDefault()
-    if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
+    if (url === 'zb-harness://open' || url === 'zb-harness://open/') focusPrimaryWindow()
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {
@@ -1562,7 +1608,8 @@ async function main(): Promise<void> {
   const policyInput: unknown = app.isPackaged
     ? ('dshMandatoryUpdatePolicy' in manifest ? manifest.dshMandatoryUpdatePolicy : undefined)
     : developmentPolicy === undefined ? undefined : JSON.parse(developmentPolicy) as unknown
-  const policyConfig = resolveDesktopPolicyConfig(policyInput, !app.isPackaged)
+  // The mandatory-update policy service was DeepSeek's; it only runs when an update feed is configured.
+  const policyConfig = updatesEnabled ? resolveDesktopPolicyConfig(policyInput, !app.isPackaged) : undefined
   if (policyConfig !== undefined) {
     if (policyConfig.authentication === 'feishu-test') {
       policyAuth = new DesktopPolicyTestAuth(policyConfig.origin, policyConfig.allowedAuthOrigins, locale,

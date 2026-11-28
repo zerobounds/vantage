@@ -3,7 +3,7 @@ import type { SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, ipcMain, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent } from 'electron'
 import type { DesktopLocale } from './locale.ts'
 import { WELCOME_IPC, type WelcomeOperations } from './welcome-api.ts'
 
@@ -114,6 +114,13 @@ export async function openWelcomeWindow(locale: DesktopLocale, operations: Welco
     return operations.copySignInLink(id as SignInAttemptId)
   })
   window.once('closed', disposeHandlers)
+  if (process.platform === 'linux') {
+    // Linux has no window material behind the translucent tint; paint an opaque base for the theme.
+    const paint = (): void => { if (!window.isDestroyed()) window.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#18191C' : '#FFFFFF') }
+    paint()
+    nativeTheme.on('updated', paint)
+    window.once('closed', () => { nativeTheme.removeListener('updated', paint) })
+  }
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => { event.preventDefault() })
   try {

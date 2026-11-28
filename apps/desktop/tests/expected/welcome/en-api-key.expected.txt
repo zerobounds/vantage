@@ -1,7 +1,7 @@
-DeepSeek Harness
-DeepSeek Harness
+Zerobounds Harness
+Zerobounds Harness
 Add an API key to get started
-Configure official DeepSeek models to start using Harness
+Paste a Zerobounds API key (it starts with zbt_) to start using Harness
 Enter API key [password]
 Save and continue [disabled]
 Set up later
