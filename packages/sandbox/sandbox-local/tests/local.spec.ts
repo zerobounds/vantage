@@ -8,7 +8,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -69,16 +69,22 @@ function fakeSeatbeltExec(status: number): string {
   return exec
 }
 
+/** Profile facts that leave the pre-existing dialect assertions unchanged: no Harness home to hide, host network. */
+const PLAIN = { home: '/nonexistent/dsh-home', isolateNetwork: false }
+
+/** The seatbelt denial of the {@link PLAIN} home's credential files, the last form of every profile. */
+const SEATBELT_HIDDEN = '(deny file-read* (literal "/nonexistent/dsh-home/.credentials.yaml") (literal "/nonexistent/dsh-home/.env"))'
+
 /** The seatbelt read-only profile — every seatbelt profile starts with these forms. */
 const SEATBELT_RO_PROFILE = '(version 1) (allow default) (deny file-write*) (allow file-write* (literal "/dev/null"))'
 
 describe('profile dialects', () => {
   it('bwrap read-only: whole tree read-only with fresh /dev and private PID-scoped /proc, no writable mounts', () => {
-    expect(bwrapProfileArgs(RO)).toEqual(['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent'])
+    expect(bwrapProfileArgs(RO, PLAIN)).toEqual(['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent'])
   })
 
   it('bwrap workspace-write: adds an ephemeral /tmp and rebinds the workspace root', () => {
-    expect(bwrapProfileArgs(WW)).toEqual([
+    expect(bwrapProfileArgs(WW, PLAIN)).toEqual([
       '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent',
       '--tmpfs', '/tmp', '--bind', '/ws', '/ws',
     ])
@@ -87,11 +93,11 @@ describe('profile dialects', () => {
   it('landlock read-only: readable tree plus a writable /dev/null, nothing else', () => {
     // /dev/null specifically, NOT /dev: a whole-/dev grant would let confined
     // commands write real host paths beneath it (/dev/shm) under read-only.
-    expect(landlockProfileArgs(RO)).toEqual(['--ro', '/', '--rw', '/dev/null'])
+    expect(landlockProfileArgs(RO, PLAIN)).toEqual(['--ro', '/', '--rw', '/dev/null'])
   })
 
   it('landlock workspace-write: adds the host /tmp and the workspace root', () => {
-    expect(landlockProfileArgs(WW)).toEqual(['--ro', '/', '--rw', '/dev/null', '--rw', '/tmp', '--rw', '/ws'])
+    expect(landlockProfileArgs(WW, PLAIN)).toEqual(['--ro', '/', '--rw', '/dev/null', '--rw', '/tmp', '--rw', '/ws'])
   })
 
   it('bwrap workspace-write binds each explicit extra root beside the workspace', () => {
@@ -100,7 +106,7 @@ describe('profile dialects', () => {
     tempDirs.push(ws, extra)
     const realWs = realpathSync.native(ws)
     const realExtra = realpathSync.native(extra)
-    expect(bwrapProfileArgs({ mode: 'workspace-write', workspaceRoot: ws, additionalWritableRoots: [extra] })).toEqual([
+    expect(bwrapProfileArgs({ mode: 'workspace-write', workspaceRoot: ws, additionalWritableRoots: [extra] }, PLAIN)).toEqual([
       '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent',
       '--tmpfs', '/tmp', '--bind', realWs, realWs, '--bind', realExtra, realExtra,
     ])
@@ -110,20 +116,20 @@ describe('profile dialects', () => {
     const ws = mkdtempSync(join(tmpdir(), 'dsh-ws-'))
     const extra = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-extra-')))
     tempDirs.push(ws, extra)
-    expect(landlockProfileArgs({ mode: 'workspace-write', workspaceRoot: ws, additionalWritableRoots: [extra] })).toEqual([
+    expect(landlockProfileArgs({ mode: 'workspace-write', workspaceRoot: ws, additionalWritableRoots: [extra] }, PLAIN)).toEqual([
       '--ro', '/', '--rw', '/dev/null', '--rw', '/tmp', '--rw', realpathSync.native(ws), '--rw', realpathSync.native(extra),
     ])
   })
 
   it('read-only ignores extra roots in every backend dialect', () => {
     const policy: SandboxPolicy = { mode: 'read-only', workspaceRoot: '/ws', additionalWritableRoots: ['/extra'] }
-    expect(bwrapProfileArgs(policy)).not.toContain('--bind')
-    expect(landlockProfileArgs(policy)).toEqual(['--ro', '/', '--rw', '/dev/null'])
-    expect(seatbeltProfileArgs(policy)).toEqual(['-p', SEATBELT_RO_PROFILE])
+    expect(bwrapProfileArgs(policy, PLAIN)).not.toContain('--bind')
+    expect(landlockProfileArgs(policy, PLAIN)).toEqual(['--ro', '/', '--rw', '/dev/null'])
+    expect(seatbeltProfileArgs(policy, PLAIN)).toEqual(['-p', `${SEATBELT_RO_PROFILE} ${SEATBELT_HIDDEN}`])
   })
 
   it('seatbelt read-only: allow-default with every file write denied except the /dev/null literal', () => {
-    expect(seatbeltProfileArgs(RO)).toEqual(['-p', SEATBELT_RO_PROFILE])
+    expect(seatbeltProfileArgs(RO, PLAIN)).toEqual(['-p', `${SEATBELT_RO_PROFILE} ${SEATBELT_HIDDEN}`])
   })
 
   it('seatbelt workspace-write: one more allow for the canonicalized workspace root, /tmp, and the user temp dir', () => {
@@ -134,7 +140,9 @@ describe('profile dialects', () => {
     // where they resolve to the same directory.
     const roots = [...new Set(['/ws', realpathSync('/tmp'), realpathSync(tmpdir())])]
     const allow = `(allow file-write* ${roots.map(root => `(subpath "${root}")`).join(' ')})`
-    expect(seatbeltProfileArgs(WW)).toEqual(['-p', `${SEATBELT_RO_PROFILE} ${allow}`])
+    const profile = seatbeltProfileArgs(WW, PLAIN)[1]!
+    expect(profile.startsWith(`${SEATBELT_RO_PROFILE} ${allow} (deny file-write* (subpath "/ws/.git/hooks")`)).toBe(true)
+    expect(profile.endsWith(SEATBELT_HIDDEN)).toBe(true)
   })
 
   it('seatbelt workspace-write grants every explicit extra root', () => {
@@ -154,6 +162,57 @@ describe('profile dialects', () => {
     const grant = `(subpath "${realpathSync(tmpdir())}")`
     expect(profile).toContain(grant)
     expect(profile.split(grant)).toHaveLength(2)
+  })
+})
+
+describe('credential hiding, network isolation and protected entries', () => {
+  function fixture() {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-home-')))
+    const ws = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-ws-')))
+    tempDirs.push(home, ws)
+    writeFileSync(join(home, '.credentials.yaml'), 'version: 1\n')
+    writeFileSync(join(home, '.env'), 'A=1\n')
+    mkdirSync(join(home, 'sessions'))
+    mkdirSync(join(ws, '.git', 'hooks'), { recursive: true })
+    writeFileSync(join(ws, '.git', 'config'), '')
+    writeFileSync(join(ws, '.env.local'), '')
+    writeFileSync(join(ws, 'AGENTS.md'), '')
+    return { home, ws, options: { home, isolateNetwork: true } }
+  }
+
+  it('bwrap: no network, the home as a tmpfs with everything but the credential files bound back, protected entries read-only', () => {
+    const { home, ws, options } = fixture()
+    const args = bwrapProfileArgs({ mode: 'workspace-write', workspaceRoot: ws }, options)
+    expect(args).toContain('--unshare-net')
+    expect(args.join(' ')).toContain(`--tmpfs ${home} --ro-bind ${join(home, 'sessions')} ${join(home, 'sessions')}`)
+    expect(args).not.toContain(join(home, '.credentials.yaml'))
+    expect(args).not.toContain(join(home, '.env'))
+    const overlays = args.flatMap((arg, at) => (arg === '--ro-bind' && args[at + 1]!.startsWith(ws) ? [args[at + 1]!] : []))
+    expect(overlays.sort()).toEqual([join(ws, '.env.local'), join(ws, '.git/config'), join(ws, '.git/hooks'), join(ws, 'AGENTS.md')].sort())
+  })
+
+  it('bwrap: a workspace inside the home is bound again after the home is hidden', () => {
+    const { home, options } = fixture()
+    const ws = join(home, 'sessions')
+    const args = bwrapProfileArgs({ mode: 'workspace-write', workspaceRoot: ws }, options).join(' ')
+    expect(args.lastIndexOf(`--bind ${ws} ${ws}`)).toBeGreaterThan(args.indexOf(`--tmpfs ${home}`))
+  })
+
+  it('landlock: reads everything but the credential files', () => {
+    const { home, ws, options } = fixture()
+    const args = landlockProfileArgs({ mode: 'workspace-write', workspaceRoot: ws }, options)
+    const readOnly = args.flatMap((arg, at) => (arg === '--ro' ? [args[at + 1]!] : []))
+    expect(readOnly).toContain(join(home, 'sessions'))
+    expect(readOnly).not.toContain('/')
+    expect(readOnly.some(path => path === home || path.startsWith(join(home, '.credentials.yaml')) || path === join(home, '.env'))).toBe(false)
+  })
+
+  it('seatbelt: denies the credential files, protected writes, and IP networking', () => {
+    const { home, ws, options } = fixture()
+    const profile = seatbeltProfileArgs({ mode: 'workspace-write', workspaceRoot: ws }, options)[1]!
+    expect(profile).toContain(`(deny file-read* (literal "${join(home, '.credentials.yaml')}") (literal "${join(home, '.env')}"))`)
+    expect(profile).toContain(`(subpath "${join(ws, '.git/hooks')}")`)
+    expect(profile).toContain('(deny network-outbound (remote ip))')
   })
 })
 

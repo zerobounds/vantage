@@ -8,6 +8,28 @@ import type { ShellRunResult, ShellSandboxInfo, CollectedOutput } from '@deepsee
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
 
+/** stderr wording of a command that found no network: confined commands run in their own network namespace. */
+const NO_NETWORK = new RegExp([
+  'network is unreachable', 'could not resolve host', 'temporary failure in name resolution', 'name or service not known',
+  'nodename nor servname', 'ENETUNREACH', 'EAI_AGAIN', 'getaddrinfo',
+].join('|'), 'iu')
+
+/**
+ * The marker for a confined command that failed without network access, and the sanctioned way to get it.
+ * @param result - the completed run.
+ * @param escalationModes - the escalation targets this composition advertises.
+ * @returns the marker lines; empty unless a confined command failed with a no-network error.
+ */
+function networkMarkers(result: ShellRunResult, escalationModes: readonly SandboxMode[]): string[] {
+  const mode = result.sandbox?.mode
+  if (mode === undefined || mode === 'danger-full-access' || result.exitCode === 0 || !NO_NETWORK.test(result.stderr.text)) return []
+  const markers = [`[sandbox: no network access under ${mode} mode]`]
+  if (escalationModes.includes('danger-full-access')) {
+    markers.push('[sandbox: if this command needs the network, retry it once with sandbox_permissions "danger-full-access" + justification; the approval prompt asks the user]')
+  }
+  return markers
+}
+
 /** Append the truncation notice (with the full-output spill path) to a stream's text. */
 function streamText(output: CollectedOutput): string {
   if (!output.truncated) return output.text
@@ -49,6 +71,7 @@ export function renderResult(
       markers.push(escalationHintMarker('command'))
     }
   }
+  markers.push(...networkMarkers(result, escalationModes))
   // A command may trap SIGTERM and exit 0 after timeout; still report interruption.
   if (result.timedOut) markers.push(`[timed out after ${result.timeoutMs}ms]`)
   // A kill from outside the call (the human stopping its job) is not a
