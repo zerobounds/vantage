@@ -27,6 +27,11 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
   const version = getDshRuntimeVersion()
   const { manageDesktopProfile, ...profileOptions } = options
   const [command, ...rest] = process.argv.slice(2)
+  if (command === 'update') {
+    const { runUpdate } = await import('./update.ts')
+    process.exit(await runUpdate(rest))
+  }
+  await showUpdateNotice()
   const { ACCOUNT_COMMANDS } = await import('./account.ts')
   if ((ACCOUNT_COMMANDS as readonly string[]).includes(command ?? '')) {
     const { runAccount } = await import('./account.ts')
@@ -76,6 +81,21 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     default:
       invocation satisfies never
       throw new Error(`zb: unhandled invocation mode ${JSON.stringify(invocation)}`)
+  }
+}
+
+/** The daily "update available" line; reads a cache file only and never waits on the network. */
+async function showUpdateNotice(): Promise<void> {
+  try {
+    const [{ resolveCliUpdateConfig }, { startBackgroundCheck, updateNotice }] = await Promise.all([import('./update-config.ts'), import('./update-notice.ts')])
+    const entry = process.argv[1]
+    updateNotice(resolveCliUpdateConfig(), {
+      env: process.env, isTTY: process.stderr.isTTY === true, now: Date.now(),
+      write: (line) => { process.stderr.write(`${line}\n`) },
+      startCheck: () => { if (entry !== undefined) startBackgroundCheck(entry) },
+    })
+  } catch {
+    // A misconfigured update setting must not stop the command; `update` reports it.
   }
 }
 
