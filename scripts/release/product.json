@@ -2,8 +2,13 @@
   "productName": "Vantage",
   "product": "vantage",
   "command": "zb",
-  "releaseRepo": "zerobounds/vantage-releases",
-  "updateUrl": "",
-  "publicKeys": [],
-  "timestampKeys": []
+  "releaseRepo": "zerobounds/vantage",
+  "updateUrl": "https://updates.zerobounds.org",
+  "publicKeys": [
+    "5Il0LKyCX/DlbdBr/EnyV0UBHhwFALLSc4KX5OiQgiI=",
+    "W9F0tzQGE6OiTamxiMUnSl0UUdz8pgsD32Jl/RbmrQE="
+  ],
+  "timestampKeys": [
+    "G4KMVbIS4olqyEcuzmpP1ggiCYroT3l7f8IEOOGtyUs="
+  ]
 }
