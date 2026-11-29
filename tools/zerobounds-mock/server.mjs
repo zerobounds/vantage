@@ -19,6 +19,7 @@
  *   MOCK_END                      the model ends the conversation (meta.conversation_ended)
  *   MOCK_STREAM_ERROR             error chunk mid-stream
  * Test controls (no auth): GET /__mock/requests, POST /__mock/reset, POST /__mock/state {sessionUsed, weeklyUsed, keyUsed, resetCredits, tooManyKeys, meName, meEmail}
+ *   POST /__mock/state {announcements: [{id, tone, message, link}]} sets what GET /api/v1/announcements (no auth) lists
  *   POST /__mock/issue-key {client_name?}  mints a signed-in key without the browser (for UI tests); returns the token body
  * Keys: the `--key` key is a "pasted" key (GET /me answers 403 sign_in_required). Every key
  * /auth/token issues is a new "signed-in" key `zbt_signin_...` that works everywhere and gets
@@ -60,7 +61,7 @@ function freshState() {
     sessionResets: new Date(now + 4 * 60 * 60_000).toISOString(),
     weeklyStarted: new Date(now - 2 * 86_400_000).toISOString(),
     weeklyResets: new Date(now + 5 * 86_400_000).toISOString(),
-    logins: [], tooManyKeys: false, meName: 'Mock User', meEmail: 'mock.user@example.com',
+    logins: [], tooManyKeys: false, meName: 'Mock User', meEmail: 'mock.user@example.com', announcements: [],
     sessions: new Map(), rateHits: 0, capacityHits: 0, messageSeq: 4100, requests: [], resets: [{ id: 12, granted_at: new Date(now - 86_400_000).toISOString(), used_at: null }],
   }
 }
@@ -429,6 +430,7 @@ const server = createServer(async (req, res) => {
       if (typeof body?.tooManyKeys === 'boolean') state.tooManyKeys = body.tooManyKeys
       if (body?.meName === null || typeof body?.meName === 'string') state.meName = body.meName
       if (typeof body?.meEmail === 'string') state.meEmail = body.meEmail
+      if (Array.isArray(body?.announcements)) state.announcements = body.announcements
       return json(res, 200, { ok: true })
     }
     if (path === '/__mock/issue-key' && req.method === 'POST') {
@@ -448,6 +450,13 @@ const server = createServer(async (req, res) => {
     if (path === '/api/v1/auth/start' && req.method === 'POST') return authStart(req, res, `http://${req.headers.host}`)
     if (path === '/api/v1/auth/token' && req.method === 'POST') return authToken(req, res)
     if (!path.startsWith('/api/v1/')) return error(res, 404, 'Not found.', { code: 'not_found' })
+    if (path === '/api/v1/announcements' && req.method === 'GET') {
+      // Public, like the site: no key needed, cacheable for 30 s.
+      record(req, null)
+      state.requests.at(-1).hadKey = Boolean(req.headers.authorization || req.headers['api-key'] || req.headers['x-api-key'])
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' })
+      return res.end(JSON.stringify({ object: 'list', data: state.announcements }))
+    }
     if (!authorized(req)) {
       return error(res, 401, 'Missing or invalid API key. Send it as `API-Key: zbt_...` or `Authorization: Bearer zbt_...`, or sign in.', { code: 'invalid_api_key' })
     }

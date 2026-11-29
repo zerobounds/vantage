@@ -95,6 +95,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      */
     'shell.bottom': { kind: 'single'; scope: 'root' }
     /**
+     * Full-width strips at the top of the centre column, above the main panel
+     * (site announcements). Entries stack in order; empty content reserves no
+     * space. They receive no Session binding and stay mounted across main-panel
+     * navigation.
+     */
+    'shell.top': { kind: 'list'; scope: 'root' }
+    /**
      * Frame-wide floating layer, above every column and outside their scroll
      * containers. Deliberately generic and unowned by any feature: a badge, a
      * toast stack or a status pill all belong here, and entries order among
@@ -197,6 +204,7 @@ export function apply(ctx: ClientContext): void {
         'main': { kind: 'keyed', scope: 'root' },
         'rightbar': { kind: 'single', scope: 'root' },
         'shell.bottom': { kind: 'single', scope: 'root' },
+        'shell.top': { kind: 'list', scope: 'root' },
         'shell.overlay': { kind: 'list', scope: 'root' },
         'shell.leading': { kind: 'single', scope: 'root' },
       },

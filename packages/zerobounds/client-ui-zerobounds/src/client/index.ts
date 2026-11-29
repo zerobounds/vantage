@@ -26,10 +26,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: declares the `settings.launcher`, `settings.section` and `settings.section.icon` slots.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+// Type-only: declares the `shell.top` slot above the main area.
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { createElement } from 'react'
 import { IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AccountLauncher, ACCOUNT_SECTION } from './AccountLauncher.tsx'
 import { AccountSection } from './AccountSection.tsx'
+import { AnnouncementBanner } from './AnnouncementBanner.tsx'
+import { AnnouncementsController, type DismissalStorage } from './announcements.ts'
 import { hooksOf, ZeroboundsController, type ControllerEnvironment, type OpenedWindow, type ZeroboundsRemote } from './controller.ts'
 import { SignInFrame } from './SignInFrame.tsx'
 import { UsagePill } from './UsagePill.tsx'
@@ -38,9 +42,19 @@ export { ZeroboundsController } from './controller.ts'
 export type { ControllerEnvironment, OpenedWindow, RemoteResult, ZeroboundsRemote } from './controller.ts'
 
 /** Required services: slots and the generated Remote namespace. */
-export const inject = ['slots', 'remote', 'remote.zerobounds']
+export const inject = ['slots', 'remote', 'remote.zerobounds', 'remote.zbAnnouncements']
 
 const POLL_MS = 15_000
+const ANNOUNCEMENTS_POLL_MS = 5 * 60_000
+
+/** Local storage, or null where the browser refuses it (private mode, sandboxed frames). */
+function localStore(): DismissalStorage | null {
+  try {
+    return globalThis.localStorage
+  } catch (_blocked) {
+    return null
+  }
+}
 const ACCOUNT_POLL_MS = 60_000
 
 /**
@@ -101,6 +115,21 @@ export function apply(ctx: Context): void {
       window.removeEventListener('focus', onFocus)
     }
   }, 'zerobounds: usage and account polling')
+  const announcements = new AnnouncementsController(ctx.remote.zbAnnouncements, localStore())
+  ctx.effect(() => {
+    void announcements.refresh()
+    const timer = setInterval(() => { void announcements.refresh() }, ANNOUNCEMENTS_POLL_MS)
+    const onFocus = () => { void announcements.refresh(true) }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, 'zerobounds: site announcements')
+  ctx.slots.inject('shell.top', () => ctx.slots.register({
+    name: 'shell.top', id: 'zerobounds-announcements',
+    inject: () => ({ hooks: { zbAnnouncements: announcements.visible }, announcements, openLink }),
+  }, AnnouncementBanner))
   ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
     name: 'conversation.composer.dock', id: 'zerobounds-usage', order: 2,
     inject: () => ({ hooks: { zbUsage: zb.usage }, refresh: () => { zb.poll(true) } }),
