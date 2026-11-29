@@ -330,7 +330,7 @@ describe('bash tool', () => {
     await ctx.plugin(BashEnvPlugin)
     await ctx.plugin(ToolBash)
     const result = await call(ctx, 'bash', { command: 'for i in $(seq 1 100); do printf "line-%04d\\n" $i; done', description: 'test command' })
-    expect(text(result)).toContain('[output truncated; full output: ')
+    expect(text(result)).toContain('[output truncated to the last ')
     expect(text(result)).toContain('line-0100')
   })
 
@@ -1175,7 +1175,7 @@ describe('renderResult', () => {
 
   it('notes truncation with a fallback when the spill path is missing', () => {
     expect(renderResult({ ...base, stdout: { text: 'tail', truncated: true } }))
-      .toBe('tail\n[output truncated; full output: (unavailable)]')
+      .toBe('tail\n[output truncated to the last 4 bytes; earlier output was dropped. Full output: (unavailable)]')
   })
 
   it('reports sandbox denials before exit status and hints only when escalation is advertised', () => {

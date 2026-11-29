@@ -16,10 +16,17 @@ import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sand
 
 /* jscpd:ignore-start -- deliberate twin of dsh-tool-bash/render.ts (Agent Note). */
 
-/** Append the truncation notice (with the full-output spill path) to a stream's text. */
+/**
+ * Append the truncation notice (with the full-output spill path) to a stream's
+ * text. The notice names the retained size and that the kept bytes are the
+ * TAIL, because a reader that is told only "truncated" cannot tell whether it
+ * received what it asked for.
+ */
 function streamText(output: CollectedOutput): string {
   if (!output.truncated) return output.text
-  return `${output.text}\n[output truncated; full output: ${output.spillPath ?? '(unavailable)'}]`
+  const kept = Buffer.byteLength(output.text, 'utf8')
+  return `${output.text}\n[output truncated to the last ${kept} bytes; earlier output was dropped. `
+    + `Full output: ${output.spillPath ?? '(unavailable)'}]`
 }
 
 /** The renderable foreground result shape (the schema-derived value, no `kind`). */
