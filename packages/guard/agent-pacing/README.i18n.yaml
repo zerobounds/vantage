@@ -1,0 +1,124 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/guard/agent-pacing/README.md
+/:
+  en: 279bb58c7a081a16
+  zh: 171d142dd70fdf87
+/deepseek-ai-dsh-agent-pacing:
+  en: 21c01d725a91f8c1
+  zh: 24779f95d8c0ccd4
+/deepseek-ai-dsh-agent-pacing/summary:
+  en: dcdf976a9506187e
+  zh: 2543ed36baa08944
+/deepseek-ai-dsh-agent-pacing/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 08a967488634f3a2
+/deepseek-ai-dsh-agent-pacing/use-this-package:
+  en: 860971195265a977
+  zh: 638f6b49cc7c67b3
+/deepseek-ai-dsh-agent-pacing/use-this-package/when-to-choose-it:
+  en: afc9f6992ec23842
+  zh: 9d61277047cb6082
+/deepseek-ai-dsh-agent-pacing/use-this-package/setting-the-counts-and-firmness:
+  en: 6923e3a61673ed97
+  zh: 418c708216cc2f65
+/deepseek-ai-dsh-agent-pacing/use-this-package/routing-a-fleet-by-recent-churn:
+  en: eebcc00df9859794
+  zh: 8a3a27ecb2636b4a
+/deepseek-ai-dsh-agent-pacing/understand-the-implementation:
+  en: f16fef939c2311c0
+  zh: d714e3d9a92c2778
+/deepseek-ai-dsh-agent-pacing/further-exploration:
+  en: b75b3afe48b66491
+  zh: 8031bae0e599dbae
+/deepseek-ai-dsh-agent-pacing/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-agent-pacing/model-experience/interim-synthesis-context-message:
+  en: 015914a46fa7278f
+  zh: 79f29f916517b2b8
+/deepseek-ai-dsh-agent-pacing/model-experience/interim-synthesis-context-message/what-the-model-sees:
+  en: 46c6074d6ac7f6b1
+  zh: 17660fb0de2c8fe7
+/deepseek-ai-dsh-agent-pacing/model-experience/interim-synthesis-context-message/what-the-model-sees/checkpoint-note:
+  en: 1841d599fabb00f8
+  zh: 46c4d05be3a6ea90
+/deepseek-ai-dsh-agent-pacing/model-experience/interim-synthesis-context-message/token-effect:
+  en: 3a0e817a8528d03b
+  zh: 1f0d68da303e1bcd
+/deepseek-ai-dsh-agent-pacing/model-experience/interim-synthesis-context-message/kv-cache-effect:
+  en: 679b7a6592f8c90c
+  zh: 18604e4da72984d4
+/deepseek-ai-dsh-agent-pacing/model-experience/read-budget-context-message-and-refusal:
+  en: d036c160fa463477
+  zh: 72f7cc17d13cd4ac
+/deepseek-ai-dsh-agent-pacing/model-experience/read-budget-context-message-and-refusal/what-the-model-sees:
+  en: 0cb01781ea95ebc2
+  zh: 6e65f6fc95e29b7e
+/deepseek-ai-dsh-agent-pacing/model-experience/read-budget-context-message-and-refusal/what-the-model-sees/read-budget-note:
+  en: 82e7699903e06c12
+  zh: 1f2c0c58f26f543e
+/deepseek-ai-dsh-agent-pacing/model-experience/read-budget-context-message-and-refusal/what-the-model-sees/read-budget-refusal:
+  en: 49569b8e8b586f25
+  zh: 3101a1dff3feb815
+/deepseek-ai-dsh-agent-pacing/model-experience/read-budget-context-message-and-refusal/token-effect:
+  en: cb2fef94dc31d9b6
+  zh: f53d6ed0a1168c31
+/deepseek-ai-dsh-agent-pacing/model-experience/read-budget-context-message-and-refusal/kv-cache-effect:
+  en: daf10132ed329576
+  zh: ba8098bb82b6e36d
+/deepseek-ai-dsh-agent-pacing/model-experience/bash-file-read-refusal:
+  en: 254c48a7895923ea
+  zh: 6a8a865aca19ca62
+/deepseek-ai-dsh-agent-pacing/model-experience/bash-file-read-refusal/what-the-model-sees:
+  en: 071d33d7f2a1dfb9
+  zh: 9afa73cb53ab9233
+/deepseek-ai-dsh-agent-pacing/model-experience/bash-file-read-refusal/what-the-model-sees/bash-file-read-refusal:
+  en: 674ff92466ef3fd1
+  zh: ee5021c8fc25645d
+/deepseek-ai-dsh-agent-pacing/model-experience/bash-file-read-refusal/token-effect:
+  en: 2924555d87b9cb3f
+  zh: fea4039fb40145a8
+/deepseek-ai-dsh-agent-pacing/model-experience/bash-file-read-refusal/kv-cache-effect:
+  en: df4c57db65beb768
+  zh: 48c65d8f75c3224b
+/deepseek-ai-dsh-agent-pacing/model-experience/delegation-context-messages-and-refusal:
+  en: 5e2f37e45c4ff390
+  zh: d0cc839ff221470c
+/deepseek-ai-dsh-agent-pacing/model-experience/delegation-context-messages-and-refusal/what-the-model-sees:
+  en: fb7e54641cd51e47
+  zh: dce49701d9aea7be
+/deepseek-ai-dsh-agent-pacing/model-experience/delegation-context-messages-and-refusal/what-the-model-sees/duplicate-area-refusal:
+  en: 0482120ef445d118
+  zh: 622cc648314fde74
+/deepseek-ai-dsh-agent-pacing/model-experience/delegation-context-messages-and-refusal/token-effect:
+  en: e11cb20583c5c0c3
+  zh: ab77a0a409f7a22a
+/deepseek-ai-dsh-agent-pacing/model-experience/delegation-context-messages-and-refusal/kv-cache-effect:
+  en: bbcef43b2a93b2d5
+  zh: 92696c8a635d0a94
+/deepseek-ai-dsh-agent-pacing/model-experience/dropped-finding-steer:
+  en: ee4e81c64bcc706d
+  zh: 0823de05c18dab3f
+/deepseek-ai-dsh-agent-pacing/model-experience/dropped-finding-steer/what-the-model-sees:
+  en: 797baf85d7bd530e
+  zh: 099781adc793d7eb
+/deepseek-ai-dsh-agent-pacing/model-experience/dropped-finding-steer/what-the-model-sees/unreported-findings-note:
+  en: 587d4e61801c9d79
+  zh: e53acb91ca36434b
+/deepseek-ai-dsh-agent-pacing/model-experience/dropped-finding-steer/what-the-model-sees/empty-answer-note:
+  en: af5c2e95f663558d
+  zh: e81107feb5700500
+/deepseek-ai-dsh-agent-pacing/model-experience/dropped-finding-steer/token-effect:
+  en: a88b111f4759b71d
+  zh: 4ea25a26f20658a9
+/deepseek-ai-dsh-agent-pacing/model-experience/dropped-finding-steer/kv-cache-effect:
+  en: c217e644b690e184
+  zh: ecd89c6427a6bbfe
+/deepseek-ai-dsh-agent-pacing/known-limitations-and-deferred-work:
+  en: 10b9d70ec6bf9c1f
+  zh: 1f2c21cf7d9f7d24
+/deepseek-ai-dsh-agent-pacing/known-limitations-and-deferred-work/dev-note:
+  en: 054d6a94e08c3070
+  zh: 958f10377e2e5fa9

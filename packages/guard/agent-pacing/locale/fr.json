@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Rythme de l’agent",
+    "description": "Invite un agent à s’arrêter pour résumer ce qu’il a trouvé, limite la quantité de lecture effectuée avant cela et évite que les découvertes des sous-agents soient perdues."
+  }
+}

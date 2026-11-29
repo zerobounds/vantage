@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent pacing",
+    "description": "Prompts a long agent run to stop and summarise what it has found, limits how much it reads before doing so, and keeps sub-agent findings from being dropped."
+  }
+}

@@ -143,6 +143,56 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-loop -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-pacing -->
+<a id="deepseek-aidsh-agent-pacing"></a>
+
+## `@deepseek-ai/dsh-agent-pacing`
+
+- `source`: [`packages/guard/agent-pacing/src/index.ts:69`](../packages/guard/agent-pacing/src/index.ts)
+
+```ts config-catalog
+/**
+ * Plugin config. Every guard has an off switch, and every count of 0 turns its
+ * guard off, matching how the per-chat spend meter reads its own limits.
+ */
+export interface Config {
+  /** Model-direct tool calls between interim-synthesis checkpoints (default 15; 0 off). */
+  checkpointEveryCalls?: number
+  /** Estimated tokens of tool output an agent may take in before it must summarise (default 120000; 0 off). */
+  readBudgetTokens?: number
+  /** Share of the model's context window at which it must summarise (default 0.7; 0 off). */
+  contextFractionBudget?: number
+  /** Bytes of tool output counted as one token (default 4). */
+  bytesPerToken?: number
+  /** Consecutive read refusals before the guard gives way rather than deadlock (default 2). */
+  maxConsecutiveDenials?: number
+  /** Characters of assistant text accepted as a synthesis (default 200). */
+  synthesisMinChars?: number
+  /** Tool-name patterns the read budget refuses once it is over (default the readers). */
+  readTools?: string[]
+  /** Tool-name patterns whose `command` argument is checked for file reads (default `bash`). */
+  bashTools?: string[]
+  /** What to do with a bash command that only reads one file (default `deny`). */
+  bashFileReads?: Enforcement
+  /** Tool-name patterns that start a sub-agent (default `subagent`, `subagent_fork`). */
+  subagentTools?: string[]
+  /** What to do when a delegated area is already owned (default `deny`). */
+  duplicateScopes?: Enforcement
+  /** Word overlap at or above which two area labels name one area (default 0.5). */
+  scopeOverlap?: number
+  /** Check that a lead's answer carries what its sub-agents reported (default true). */
+  relayFindings?: boolean
+  /** Show the recent-churn recipe at a lead's first delegation (default true). */
+  churnRouting?: boolean
+  /** Extra steps a lead may be forced into per turn to collect dropped findings (default 1). */
+  maxForcedContinuations?: number
+}
+
+/** How firmly a guard acts on what it detects. */
+export type Enforcement = 'deny' | 'warn' | 'off'
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-pacing -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-preset -->
 <a id="deepseek-aidsh-agent-preset"></a>
 
@@ -1872,7 +1922,7 @@ export interface Config {
 
 - `inject`: `sandboxPolicy`
 - `refs`: [`LocalConfig`](#deepseek-aidsh-fs-local)
-- `source`: [`packages/fs/fs-sandbox/src/index.ts:45`](../packages/fs/fs-sandbox/src/index.ts)
+- `source`: [`packages/fs/fs-sandbox/src/index.ts:51`](../packages/fs/fs-sandbox/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -2044,10 +2094,12 @@ export interface Config {
 - `source`: [`packages/host/authentication-token/src/index.ts:16`](../packages/host/authentication-token/src/index.ts)
 
 ```ts config-catalog
-/** Default browser and API cookie lifetime. */
+/** Browser and API cookie lifetime, and launch-token lifetime. */
 export interface Config {
-  /** Absolute cookie lifetime in days; default 30. */
+  /** Absolute cookie lifetime in days; default 30, and never longer than this process. */
   cookieMaxAgeDays: number
+  /** How long a launch token (`?token=`) stays usable, in minutes; each token works once. Default 15. */
+  launchTokenMaxAgeMinutes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-authentication-token -->
@@ -2892,6 +2944,32 @@ export interface McpManagedServerEntry {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-manager -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-memory -->
+<a id="deepseek-aidsh-memory"></a>
+
+## `@deepseek-ai/dsh-memory`
+
+- `inject`: `sessionProjections`
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/memory/memory/src/index.ts:81`](../packages/memory/memory/src/index.ts)
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** Give agents the note tools and the note index. */
+  enabled: Volatile<boolean>
+  /** Save and delete notes without asking; off asks the user each time. */
+  autoSave: Volatile<boolean>
+  /** Largest note file in UTF-8 bytes. */
+  maxNoteBytes: number
+  /** Most notes in each scope (personal, and each project). */
+  maxNotesPerScope: number
+  /** Cap on one note-index message in UTF-8 bytes. */
+  indexMaxBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-memory -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-message-feedback -->
 <a id="deepseek-aidsh-message-feedback"></a>
 
@@ -3335,7 +3413,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-sandbox-local`
 
-- `source`: [`packages/sandbox/sandbox-local/src/index.ts:63`](../packages/sandbox/sandbox-local/src/index.ts)
+- `source`: [`packages/sandbox/sandbox-local/src/index.ts:64`](../packages/sandbox/sandbox-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */
@@ -3360,6 +3438,13 @@ export interface Config {
   runnerFailureSignatures?: string[]
   /** Positive timeout for each functional probe; zero would mean unbounded to Node. */
   probeTimeoutMs?: number
+  /**
+   * `isolated` (the default) runs confined commands without network access
+   * (bwrap's own network namespace, Seatbelt's IP denial; the Landlock launcher
+   * cannot govern network); a command that needs the network asks for
+   * `danger-full-access` through the approval prompt. `host` keeps the host network.
+   */
+  network?: 'isolated' | 'host'
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-sandbox-local -->
@@ -3795,7 +3880,7 @@ export interface Config extends SessionTitleLlmConfig {
 ```ts config-catalog
 /** Plugin config (all optional — the built-in facts resolve without defaults). */
 export interface Config {
-  /** DeepSeek Harness home directory exposed as `DSH_HOME`; defaults to `$DSH_HOME` or `~/.dsh`. */
+  /** Zerobounds Harness home directory exposed as `DSH_HOME`; defaults to `$DSH_HOME` or `~/.dsh`. */
   dshHome?: string
 }
 ```
@@ -3832,7 +3917,7 @@ export interface Config {
   providerName?: string
   /** Whether project and user roots are included around custom roots. */
   includeDefaultRoots?: boolean
-  /** DeepSeek Harness config root. Defaults to `$DSH_HOME` or `~/.dsh`. */
+  /** Zerobounds Harness config root. Defaults to `$DSH_HOME` or `~/.dsh`. */
   dshHome?: string
   /** Shared agent config root. Defaults to `$DSH_AGENTS_HOME` or `~/.agents`. */
   agentsHome?: string
@@ -4298,7 +4383,7 @@ export interface Config {
 ```ts config-catalog
 /** Plugin config: the deployment-authored fragment of the system prompt (see {@link Config.personaPrefix} for its contract). */
 export interface Config {
-  /** Include the fixed DeepSeek Harness identity before the deployment persona (default true). */
+  /** Include the fixed Zerobounds Harness identity before the deployment persona (default true). */
   includeHarnessIdentity?: boolean
   /** Include optional runtime-context snapshots in model history (default true); required context remains. */
   includeRuntimeContext?: boolean
@@ -4860,6 +4945,27 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-lsp -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-memory -->
+<a id="deepseek-aidsh-tool-memory"></a>
+
+## `@deepseek-ai/dsh-tool-memory`
+
+- `inject`: `tools` · `memory` · `sessionProjections`
+- `source`: [`packages/memory/tool-memory/src/index.ts:25`](../packages/memory/tool-memory/src/index.ts)
+
+```ts config-catalog
+/** Note tool configuration. */
+export interface Config {
+  /**
+   * Tools whose results bring outside content into the conversation; a trailing
+   * `*` matches a prefix. While one has run since the user's last message, note
+   * saves and deletions ask the user first even when saving without asking is on.
+   */
+  untrustedTools: string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-memory -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-office -->
 <a id="deepseek-aidsh-tool-office"></a>
 
@@ -5338,7 +5444,7 @@ export interface WebRuntimeConfig {
 ## `@deepseek-ai/dsh-web-app`
 
 - `inject`: `webServer`
-- `source`: [`packages/bundle/web-app/src/index.ts:55`](../packages/bundle/web-app/src/index.ts)
+- `source`: [`packages/bundle/web-app/src/index.ts:58`](../packages/bundle/web-app/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: composed deployment settings plus per-invocation command-line values. */
@@ -5438,6 +5544,11 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /**
+   * Also fetch loopback, private, link-local, CGNAT and ULA addresses. Off by default: a prompt-injected
+   * model must not reach this computer's services, the local network, or a cloud metadata endpoint.
+   */
+  allowPrivateAddresses?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-web-fetch-http -->
@@ -5584,6 +5695,60 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workspace-changes -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-zerobounds -->
+<a id="deepseek-aidsh-zerobounds"></a>
+
+## `@deepseek-ai/dsh-zerobounds`
+
+- `inject`: `llm`
+- `source`: [`packages/zerobounds/zerobounds/src/index.ts:86`](../packages/zerobounds/zerobounds/src/index.ts)
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** Provider route id used in model selections. */
+  provider: string
+  /** API root; empty uses `$ZEROBOUNDS_BASE_URL`, then https://chat.zerobounds.org/api/v1. */
+  baseURL: string
+  /** Credential reference holding the API key. */
+  apiKeyEnv: string
+  /** Reasoning effort when a request names none: off, low, high or max. */
+  reasoningEffort: string
+  /** Send earlier turns' reasoning back as `reasoning_content`. */
+  replayReasoning: boolean
+  /** Group each harness Session's calls into one Zerobounds session. */
+  sessions: boolean
+  /** Fail a reply that sends nothing for this long, in ms. */
+  streamIdleTimeoutMs: number
+  /** Refresh `GET /usage` at most this often, in ms. */
+  usageRefreshMs: number
+  /** Percent used that triggers a warning. */
+  warnPercent: number
+  /** Percent used that triggers a critical warning. */
+  criticalPercent: number
+  /** `stderr` prints per-turn tokens, the status line and warnings to stderr (headless). */
+  statusLine: 'off' | 'stderr'
+  /** Retries for rate limits, warming GPUs, timeouts and 5xx. */
+  maxRetries: number
+  /** Longest wait between retries, in ms; a longer `Retry-After` is not retried. */
+  maxRetryDelayMs: number
+  /** Live site announcements printed to stderr when they arrive: `warnings` (headless), `all`, or `off`. */
+  announcementsLine: 'off' | 'warnings' | 'all'
+  /** Backend new chats ask for (staff only): `auto`, `gpu` or `tinker`. The CLI's `--backend` sets it. */
+  backend: ZeroboundsBackend
+  /** Prompt tokens one chat (with its sub-agents) may send before it pauses to ask; 0 for no limit. */
+  sessionMaxPromptTokens: number
+  /** Requests one chat (with its sub-agents) may make before it pauses to ask; 0 for no limit. */
+  sessionMaxRequests: number
+  /** Model calls one chat (with its sub-agents) may run at once; the rest wait. 0 for no limit. */
+  sessionMaxConcurrent: number
+}
+
+/** Which backend a request asks for; `auto` sends nothing and lets the server choose. */
+export type ZeroboundsBackend = 'auto' | 'gpu' | 'tinker'
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-zerobounds -->
+
 ## Loadable plugins with no config
 
 These load from a `cordis.yml` entry with no `config:` block; they declare no configuration API.
@@ -5626,6 +5791,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-input-trigger` | — | [`packages/client/ui-input-trigger/src/index.ts`](../packages/client/ui-input-trigger/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-jobs` | — | [`packages/client/ui-jobs/src/index.ts`](../packages/client/ui-jobs/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-layout` | — | [`packages/client/ui-layout/src/index.ts`](../packages/client/ui-layout/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-memory` | — | [`packages/memory/client-ui-memory/src/index.ts`](../packages/memory/client-ui-memory/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-message-feedback` | — | [`packages/client/ui-message-feedback/src/index.ts`](../packages/client/ui-message-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-model-selection` | — | [`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-open-in-app` | — | [`packages/client/ui-open-in-app/src/index.ts`](../packages/client/ui-open-in-app/src/index.ts) |
@@ -5659,6 +5825,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-user-questions` | — | [`packages/client/ui-user-questions/src/index.ts`](../packages/client/ui-user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-workflow-run` | — | [`packages/client/ui-workflow-run/src/index.ts`](../packages/client/ui-workflow-run/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-workspace` | — | [`packages/client/ui-workspace/src/index.ts`](../packages/client/ui-workspace/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-zerobounds` | — | [`packages/zerobounds/client-ui-zerobounds/src/index.ts`](../packages/zerobounds/client-ui-zerobounds/src/index.ts) |
 | `@deepseek-ai/dsh-command-compact` | `commands` · `compaction` | [`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts) |
 | `@deepseek-ai/dsh-command-feedback` | `commands` | [`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-command-goal` | `commands` · `goals` | [`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts) |
