@@ -80,7 +80,8 @@ async function build() {
   const tag = `v${version}`
   mkdirSync(out, { recursive: true })
   rmSync(join(out, 'release-manifest.signed'), { force: true })
-  const env = scrubBuildEnvironment({ ...process.env, ZB_UPDATE_PUBLIC_KEYS: config.publicKeys.join(','), ZB_UPDATE_TIMESTAMP_KEYS: config.timestampKeys.join(','),
+  const env = scrubBuildEnvironment({ ...process.env, ZB_DESKTOP_UPDATE_URL: config.updateUrl,
+    ZB_UPDATE_PUBLIC_KEYS: config.publicKeys.join(','), ZB_UPDATE_TIMESTAMP_KEYS: config.timestampKeys.join(','),
     ZB_UPDATE_KEY_THRESHOLD: String(config.keyThreshold), ZB_UPDATE_KEY_SERIAL: String(config.keySerial), ZB_UPDATE_PRODUCT: config.product,
     ZB_UPDATE_FLOOR_SERIAL: String(floor.serial), ZB_UPDATE_FLOOR_CREATED_AT: floor.created_at })
   const desktopVersion = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version
