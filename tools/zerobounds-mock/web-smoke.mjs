@@ -60,8 +60,12 @@ console.log(`web started (${url.replace(/token=\S+/u, 'token=<redacted>')})`)
 
 const browser = await chromium.launch()
 try {
+  // One browser profile for both schemes: the launch token in the URL works once, and the second
+  // visit is let in by the cookie the first one received.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 } })
   for (const scheme of ['light', 'dark']) {
-    const page = await browser.newPage({ colorScheme: scheme, viewport: { width: 1280, height: 820 } })
+    const page = await context.newPage()
+    await page.emulateMedia({ colorScheme: scheme })
     const errors = []
     page.on('pageerror', e => errors.push(String(e)))
     await page.goto(url)
