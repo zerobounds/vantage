@@ -418,7 +418,8 @@ process.send({ type: 'starting', runId: randomUUID() })
     })
     const { url } = await host.start()
     const response = await fetch(url)
-    expect(await response.json()).toEqual({ runtime, profile, cwd: realpathSync(profile), nodePath: '/custom', registry: 'https://registry.example.test/', nodeOptions: '--no-warnings', runAsNode: '1', internals: true, privateAuth: true })
+    // NODE_OPTIONS from the launch environment never reaches the Host (host-environment.ts).
+    expect(await response.json()).toEqual({ runtime, profile, cwd: realpathSync(profile), nodePath: '/custom', registry: 'https://registry.example.test/', runAsNode: '1', internals: true, privateAuth: true })
   })
 
   it.each([

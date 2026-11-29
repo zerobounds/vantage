@@ -22,6 +22,7 @@ export interface DesktopElectronBuilderConfig {
     readonly enableNodeCliInspectArguments: boolean
     readonly grantFileProtocolExtraPrivileges: boolean
     readonly onlyLoadAppFromAsar: boolean
+    readonly enableEmbeddedAsarIntegrityValidation: boolean
   }
   readonly extraResources: readonly [
     { readonly from: string, readonly to: 'runtime' },

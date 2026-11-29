@@ -93,7 +93,7 @@ vi.mock('electron', () => ({
     on: vi.fn(), cookies: {},
     setSpellCheckerEnabled: vi.fn(), setSpellCheckerDictionaryDownloadURL: vi.fn(),
     setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: vi.fn() },
-  } },
+  }, fromPartition: () => ({ setUserAgent: vi.fn(), webRequest: { onBeforeSendHeaders: vi.fn() }, fetch: vi.fn() }) },
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
   ipcMain: {
     handle: (name: string, callback: (...args: unknown[]) => unknown) => { state.handlers.set(name, callback) },

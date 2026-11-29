@@ -20,7 +20,6 @@ import {
   powerMonitor,
   nativeImage,
   nativeTheme,
-  net,
   protocol,
   session,
   shell,
@@ -55,6 +54,9 @@ import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-bac
 import { ZEROBOUNDS_DEFAULT_BASE_URL } from './zerobounds-account.ts'
 import { desktopUpdateProduct, resolveDesktopUpdateSource } from './update-feed.ts'
 import { createDesktopUpdateVerifier } from './update-verification.ts'
+import { desktopUpdateUserAgent, restrictUpdateSession, UPDATE_SESSION_PARTITION } from './update-privacy.ts'
+import { manifestAllowsRemoteDebugging, refusedDebugSwitch } from './debug-switches.ts'
+import { readFileSync } from 'node:fs'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
@@ -747,10 +749,16 @@ async function main(): Promise<void> {
     console.error(error)
     updateSource = undefined
   }
+  // Update requests carry only `<product>-desktop/<version>`; see update-privacy.ts.
+  const updateProduct = desktopUpdateProduct(manifest)
+  const updateSession = session.fromPartition(UPDATE_SESSION_PARTITION, { cache: false })
+  const updateAgent = desktopUpdateUserAgent(updateProduct, app.getVersion())
+  restrictUpdateSession(updateSession, updateAgent)
   const updateVerifier = updateSource === undefined ? undefined : createDesktopUpdateVerifier({
     baseUrl: updateSource.url, keys: updateSource.keys, floor: updateSource.floor,
-    product: desktopUpdateProduct(manifest), stateDirectory: app.getPath('userData'),
-    fetch: (url, init) => net.fetch(url, { headers: init.headers, signal: init.signal, bypassCustomProtocolHandlers: true }),
+    product: updateProduct, stateDirectory: app.getPath('userData'),
+    userAgent: version => desktopUpdateUserAgent(updateProduct, version),
+    fetch: (url, init) => updateSession.fetch(url, { headers: init.headers, signal: init.signal, bypassCustomProtocolHandlers: true }),
   })
   const updatesEnabled = updateVerifier !== undefined
   const updates = new DesktopUpdateCoordinator(
@@ -813,6 +821,7 @@ async function main(): Promise<void> {
     updateChannel,
     undefined,
     updateVerifier,
+    updateAgent,
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
@@ -1674,7 +1683,16 @@ async function main(): Promise<void> {
   publishUpdate(updateState)
 }
 
-const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
+// Packaged builds never run with a debugger port or Node inspector (see debug-switches.ts).
+const refusedSwitch = app.isPackaged ? refusedDebugSwitch(process.argv, name => app.commandLine.hasSwitch(name), () => {
+  try { return manifestAllowsRemoteDebugging(JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))) } catch { return false }
+}) : undefined
+if (refusedSwitch !== undefined) {
+  console.error(`Zerobounds Harness: refusing to start with --${refusedSwitch}`)
+  app.exit(1)
+}
+
+const ownsDesktopInstance = refusedSwitch === undefined && claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
 
 if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)

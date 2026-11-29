@@ -13,6 +13,7 @@ import type { DesktopUpdateChannel } from './update-channel.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
 import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
 import type { DesktopUpdateTarget, DesktopUpdateVerifier } from './update-verification.ts'
+import { applyUpdaterPrivacy, type PrivateUpdater } from './update-privacy.ts'
 
 const { autoUpdater } = electronUpdater
 
@@ -62,6 +63,8 @@ export class DesktopUpdateCoordinator {
    * @param verifier - Signature gate (see update-verification.ts). Required with the real updater: it pins
    *   each check to the signed feed's version and checks every downloaded file before installation.
    * @param downloadResult - Once per completed download attempt, including platform preparation failures.
+   * @param userAgent - User-Agent of every updater request (`<product>-desktop/<version>`); also replaces
+   *   electron-updater's persistent staging id with the zero UUID (update-privacy.ts).
    */
   constructor(
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -73,7 +76,9 @@ export class DesktopUpdateCoordinator {
     private channel: DesktopUpdateChannel = 'nightly',
     private readonly discard: (updater: AppUpdater) => Promise<void> = discardDesktopUpdate,
     private readonly verifier?: DesktopUpdateVerifier,
+    userAgent?: string,
   ) {
+    if (userAgent !== undefined) applyUpdaterPrivacy(updater as unknown as PrivateUpdater, userAgent)
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
       // Real-Electron qualification exercises the pinned dependency integration.
@@ -259,6 +264,9 @@ export class DesktopUpdateCoordinator {
 
   private get downloaded(): boolean { return this.release.kind === 'downloaded' || this.release.kind === 'handed-off' }
 
+  /** Whether a channel switch or disposal happened since `generation` was captured (also across awaits). */
+  private superseded(generation: number): boolean { return generation !== this.generation || this.disposed }
+
   private assertLive(): void {
     if (this.disposed) throw new Error('desktop update: coordinator is disposed')
   }
@@ -324,6 +332,13 @@ export class DesktopUpdateCoordinator {
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
     } catch (error) {
       if (generation !== this.generation || this.disposed) return this.current
+      // A failed check leaves no target behind: neither a stale candidate nor electron-updater's pending
+      // metadata may survive into a later download or install.
+      this.release = { kind: 'none' }
+      this.verified = undefined
+      this.cancellation = undefined
+      await this.discard(this.updater).catch((discardError: unknown) => { console.error(discardError) })
+      if (this.superseded(generation)) return this.current
       return this.failure(error, 'check')
     }
   }

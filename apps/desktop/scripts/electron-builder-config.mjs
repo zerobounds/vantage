@@ -90,6 +90,16 @@ export function resolveZeroboundsUpdateTrust(env, feed, releaseKeys) {
   return { timestampKeys, keySerial, keyThreshold, floor: { serial: floorSerial, created_at: createdAt } }
 }
 
+/**
+ * Whether this is a test build that may be driven over Chromium remote debugging (desktop e2e only).
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @returns {boolean} true only for ZB_DESKTOP_TEST_ALLOW_REMOTE_DEBUGGING=1.
+ */
+export function resolveTestRemoteDebugging(env) {
+  const value = env.ZB_DESKTOP_TEST_ALLOW_REMOTE_DEBUGGING
+  if (value !== undefined && value !== '' && value !== '0' && value !== '1') throw new Error('desktop package: ZB_DESKTOP_TEST_ALLOW_REMOTE_DEBUGGING must be 0 or 1')
+  return value === '1'
+}
 
 /**
  * Product slug the update service's signed feeds name (`ZB_UPDATE_PRODUCT`, default vantage).
@@ -173,6 +183,7 @@ export function createElectronBuilderConfig(
   const updateFeed = resolveZeroboundsUpdateFeed(env)
   const updateKeys = resolveZeroboundsUpdateKeys(env, updateFeed)
   const updateTrust = resolveZeroboundsUpdateTrust(env, updateFeed, updateKeys)
+  const allowRemoteDebugging = resolveTestRemoteDebugging(env)
   const update = updateFeed === undefined ? undefined : { publicUrl: updateFeed, channel: resolveDesktopUpdateChannel(env) }
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
@@ -200,6 +211,8 @@ export function createElectronBuilderConfig(
         zbUpdateTimestampKeys: updateTrust.timestampKeys, zbUpdateKeySerial: updateTrust.keySerial,
         zbUpdateKeyThreshold: updateTrust.keyThreshold, zbUpdateFloor: updateTrust.floor,
       },
+      // Test builds only (desktop update e2e): the packaged app otherwise refuses --remote-debugging-port.
+      ...allowRemoteDebugging ? { zbAllowRemoteDebugging: true } : {},
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
@@ -212,14 +225,16 @@ export function createElectronBuilderConfig(
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
-    // RunAsNode stays on: the Host and the `zb` command run Electron as Node. Everything else that lets the
-    // environment or the command line change what the app runs is off.
+    // RunAsNode stays on: the Host (macOS, Windows) and the `zb` command run Electron as Node. Everything else that
+    // lets the environment or the command line change what the app runs is off. Electron validates the ASAR's
+    // embedded integrity on macOS and Windows only; Linux has no support for it.
     electronFuses: {
       runAsNode: true,
       enableNodeOptionsEnvironmentVariable: false,
       enableNodeCliInspectArguments: false,
       grantFileProtocolExtraPrivileges: false,
       onlyLoadAppFromAsar: true,
+      enableEmbeddedAsarIntegrityValidation: resolvedPlatform === 'darwin' || resolvedPlatform === 'win32',
     },
     beforeBuild: async () => {
       if (resolvedPlatform !== 'win32') return true

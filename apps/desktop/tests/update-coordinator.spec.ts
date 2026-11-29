@@ -102,6 +102,33 @@ describe('desktop update signature gate', () => {
     expect(f.quitAndInstall).toHaveBeenCalledOnce()
   })
 
+  it('drops the previous target and electron-updater\'s pending metadata when a later check fails', async () => {
+    const verifier = gate(SIGNED_TARGET)
+    const discard = vi.fn(async () => {})
+    const f = fixture('nightly', '1.1.0-alpha.1', discard, verifier)
+    expect(await f.coordinator.check()).toMatchObject({ phase: 'available', version: '1.1.0-rc.2' })
+    verifier.select.mockRejectedValueOnce(new Error('update: the feed expired at 2026-12-01T00:00:00Z'))
+    expect(await f.coordinator.check(true)).toMatchObject({ phase: 'error', failedOperation: 'check' })
+    expect(discard).toHaveBeenCalledOnce()
+    // The old candidate cannot be downloaded or installed on the strength of the earlier check.
+    await expect(f.coordinator.download('1.1.0-rc.2')).rejects.toThrow(/no checked update/u)
+    expect(f.downloadUpdate).not.toHaveBeenCalled()
+    await expect(f.coordinator.install('1.1.0-rc.2')).rejects.toThrow(/not ready/u)
+    // A discard failure is logged, not turned into a different result.
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    discard.mockRejectedValueOnce(new Error('busy'))
+    verifier.select.mockRejectedValueOnce(new Error('offline'))
+    expect(await f.coordinator.check(true)).toMatchObject({ phase: 'error', message: 'offline' })
+    quiet.mockRestore()
+  })
+
+  it('sends only the product User-Agent and the zero staging id on updater requests', () => {
+    const updater = Object.assign(new EventEmitter(), { checkForUpdates: vi.fn(), setFeedURL: vi.fn() }) as unknown as AppUpdater
+    coordinators.push(new DesktopUpdateCoordinator(state => state, async () => true, updater, () => true, () => '1.2.0', undefined, 'stable',
+      undefined, gate(undefined), 'vantage-desktop/1.2.0'))
+    expect(updater.requestHeaders).toEqual({ 'User-Agent': 'vantage-desktop/1.2.0', 'x-user-staging-id': '00000000-0000-0000-0000-000000000000' })
+  })
+
   it('never installs a download whose file failed verification', async () => {
     const f = fixture('nightly', '1.1.0-alpha.1', undefined, gate(SIGNED_TARGET, 'bad'))
     await f.coordinator.check()

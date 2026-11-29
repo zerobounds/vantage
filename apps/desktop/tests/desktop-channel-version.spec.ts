@@ -96,12 +96,17 @@ it('refuses an update feed without pinned public keys and seals both together', 
     ZB_UPDATE_FLOOR_SERIAL: '12', ZB_UPDATE_FLOOR_CREATED_AT: '2026-11-28T00:00:00Z' }, 'linux', 'x64')
   expect(config.extraMetadata).toMatchObject({ zbDesktopUpdateFeedUrl: 'https://updates.example.com/', zbDesktopUpdatePublicKeys: [TEST_KEY], zbUpdateProduct: 'vantage',
     zbUpdateTimestampKeys: [TIMESTAMP_KEY], zbUpdateKeySerial: 0, zbUpdateKeyThreshold: 1, zbUpdateFloor: { serial: 12, created_at: '2026-11-28T00:00:00Z' } })
+  expect(config.extraMetadata).not.toHaveProperty('zbAllowRemoteDebugging')
   expect(createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1' }, 'linux', 'x64').extraMetadata).toMatchObject({ zbDesktopUpdatePublicKeys: [] })
+  expect(createElectronBuilderConfig({ ...base, ZB_UPDATE_TIMESTAMP_KEYS: TIMESTAMP_KEY, ZB_DESKTOP_TEST_ALLOW_REMOTE_DEBUGGING: '1' }, 'linux', 'x64').extraMetadata)
+    .toMatchObject({ zbAllowRemoteDebugging: true })
 })
 
 it('turns off the Electron fuses that let the environment or command line change what runs', () => {
   expect(createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1' }, 'linux', 'x64').electronFuses).toEqual({
     runAsNode: true, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false,
-    grantFileProtocolExtraPrivileges: false, onlyLoadAppFromAsar: true,
+    grantFileProtocolExtraPrivileges: false, onlyLoadAppFromAsar: true, enableEmbeddedAsarIntegrityValidation: false,
   })
+  // ASAR integrity is validated where Electron supports it: macOS and Windows.
+  expect(createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1' }, 'win32', 'x64').electronFuses).toMatchObject({ enableEmbeddedAsarIntegrityValidation: true })
 })

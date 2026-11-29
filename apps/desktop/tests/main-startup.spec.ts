@@ -184,6 +184,7 @@ const harness = await vi.hoisted(async () => {
   }
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
+    commandLine: { hasSwitch: (_name: string) => false },
     name: 'Desktop test',
     whenReady: () => Promise.resolve(),
     getLocale: (): string => 'en-US',
@@ -340,7 +341,7 @@ vi.mock('electron', () => ({
     on: vi.fn(), cookies: harness.hostCookies,
     setSpellCheckerEnabled: vi.fn(), setSpellCheckerDictionaryDownloadURL: vi.fn(),
     setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: harness.socketHeaders },
-  } },
+  }, fromPartition: () => ({ setUserAgent: vi.fn(), webRequest: { onBeforeSendHeaders: vi.fn() }, fetch: vi.fn() }) },
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: harness.protocolHandle },
   powerMonitor: harness.powerMonitor,
   Tray: harness.FakeTray,
@@ -356,7 +357,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
     if (path === join('desktop-test-app', 'package.json')) {
       return Promise.resolve(JSON.stringify({ dshDesktopAppId: 'org.zerobounds.harness', dshMandatoryUpdatePolicy: harness.embeddedPolicy,
-        zbDesktopUpdateFeedUrl: harness.updateFeed, zbDesktopUpdatePublicKeys: ['AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='] }))
+        zbDesktopUpdateFeedUrl: harness.updateFeed, zbDesktopUpdatePublicKeys: ['fs7qLNznuyfpOAWAO1tFEnRXrXW6X4VIpj9Ql9WvLBs='],
+        zbUpdateTimestampKeys: ['Ahdc1B2NEE+feKoYJGHUAjd4nKyvxryJilhmGxeJ/pw='] }))
     }
     return encoding === undefined ? original.readFile(path) : original.readFile(path, encoding)
   }) }
