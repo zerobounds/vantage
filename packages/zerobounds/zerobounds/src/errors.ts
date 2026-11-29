@@ -8,7 +8,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { isContextWindowExceededError, LlmError } from '@deepseek-ai/dsh-llm'
 import type { BuiltinLlmFailureCode, ProviderRequestId } from '@deepseek-ai/dsh-llm'
-import { ZeroboundsApiError, ZeroboundsNoKeyError } from './api.ts'
+import { ZeroboundsApiError, ZeroboundsKeyOriginError, ZeroboundsNoKeyError } from './api.ts'
 import { untilLabel, utcLabel } from './format.ts'
 
 const LOGIN_HINT = 'Run `zb login` (or set ZEROBOUNDS_API_KEY) with a key from https://chat.zerobounds.org/keys.'
@@ -38,6 +38,7 @@ function windowName(window: string | undefined, code: string): string {
 export function llmErrorOf(error: unknown): LlmError {
   if (error instanceof LlmError) return error
   if (error instanceof ZeroboundsNoKeyError) return new LlmError(error.message, 'MISSING_CREDENTIAL')
+  if (error instanceof ZeroboundsKeyOriginError) return new LlmError(error.message, 'AUTH')
   if (!(error instanceof ZeroboundsApiError)) {
     return new LlmError('Zerobounds request failed', 'TRANSPORT', { cause: error })
   }

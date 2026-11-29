@@ -9,8 +9,10 @@
 import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import type { Response } from 'undici'
+import type { Dispatcher, Response } from 'undici'
+import { proxyRouteFor } from '@deepseek-ai/dsh-http-proxy'
 import { classifyTransportFailure } from './transport-failure.ts'
+import { assertPublicLiteral, pinnedLookup, resolveDestination } from './destination.ts'
 import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from './policy.ts'
 
 /** Resolved provider limits (the plugin's schemastery Config supplies defaults). */
@@ -25,6 +27,8 @@ export interface HttpFetchLimits {
   maxRedirects: number
   /** `User-Agent` header sent on every request. */
   userAgent: string
+  /** Reach loopback, private and link-local addresses too (off: public addresses only). */
+  allowPrivateAddresses: boolean
 }
 
 /** Stable id this provider registers under. */
@@ -35,14 +39,14 @@ export class HttpFetchProvider implements WebFetchProvider {
   readonly id = LOCAL_FETCH_PROVIDER_ID
   /** Picker description: what this provider suits and what it costs or cannot do. */
   readonly description: NonNullable<WebFetchProvider['description']> = {
-    en: 'Free, and can reach intranet and local addresses. Does not support pages that need JavaScript or sign-in, or PDFs.',
-    zh: '免费，可访问内网和本机。不支持需要 JavaScript 或登录的页面，也不支持 PDF。',
-    ja: '無料で、イントラネットやローカルのアドレスにもアクセスできます。JavaScript やログインが必要なページ、PDF には対応しません。',
-    es: 'Gratis y puede acceder a direcciones de la intranet y locales. No admite páginas que requieran JavaScript o inicio de sesión, ni PDF.',
-    fr: 'Gratuit, et accède aux adresses intranet et locales. Ne prend pas en charge les pages nécessitant JavaScript ou une connexion, ni les PDF.',
-    de: 'Kostenlos und erreicht auch Intranet- und lokale Adressen. Keine Seiten, die JavaScript oder eine Anmeldung erfordern, und keine PDFs.',
-    ru: 'Бесплатно, доступны адреса интрасети и локальные адреса. Не поддерживает страницы, требующие JavaScript или входа, а также PDF.',
-    pt: 'Gratuito e acessa endereços da intranet e locais. Não oferece suporte a páginas que exigem JavaScript ou login, nem a PDFs.',
+    en: 'Free, public addresses only. Does not support pages that need JavaScript or sign-in, or PDFs.',
+    zh: '免费，仅限公网地址。不支持需要 JavaScript 或登录的页面，也不支持 PDF。',
+    ja: '無料で、公開アドレスのみ。JavaScript やログインが必要なページ、PDF には対応しません。',
+    es: 'Gratis, solo direcciones públicas. No admite páginas que requieran JavaScript o inicio de sesión, ni PDF.',
+    fr: 'Gratuit, adresses publiques uniquement. Ne prend pas en charge les pages nécessitant JavaScript ou une connexion, ni les PDF.',
+    de: 'Kostenlos, nur öffentliche Adressen. Keine Seiten, die JavaScript oder eine Anmeldung erfordern, und keine PDFs.',
+    ru: 'Бесплатно, только публичные адреса. Не поддерживает страницы, требующие JavaScript или входа, а также PDF.',
+    pt: 'Gratuito, apenas endereços públicos. Não oferece suporte a páginas que exigem JavaScript ou login, nem a PDFs.',
   }
 
   /** @param limits - resolved transport and response limits. */
@@ -59,16 +63,23 @@ export class HttpFetchProvider implements WebFetchProvider {
     // One signal stops both the request and body read. The deadline's TimeoutReason later
     // distinguishes this provider's timeout from caller or outer-deadline cancellation.
     using d = deadline(signal, this.limits.timeoutMs, 'WEB_FETCH_TIMEOUT')
-    return await this.followAndRead(request.url, d.signal)
+    const pinned: Dispatcher[] = []
+    try {
+      return await this.followAndRead(request.url, d.signal, pinned)
+    } finally {
+      // Each hop's pinned dispatcher serves only that hop; the body has been read.
+      await Promise.all(pinned.map(dispatcher => dispatcher.destroy()))
+    }
   }
 
   /** Follow same-origin redirects up to the hop cap, then read the final response. */
-  private async followAndRead(initialUrl: string, signal: AbortSignal): Promise<WebFetchResult> {
+  private async followAndRead(initialUrl: string, signal: AbortSignal, pinned: Dispatcher[]): Promise<WebFetchResult> {
     let currentUrl = validateFetchUrl(initialUrl)
     let redirectsFollowed = 0
 
     for (;;) {
-      const response = await this.requestOnce(currentUrl, signal)
+      // Every hop, redirects included, is checked against the public-address policy before it connects.
+      const response = await this.requestOnce(currentUrl, signal, pinned)
       if (isRedirectStatus(response.status)) {
         // Enforce the redirect budget before validating the next hop.
         if (redirectsFollowed >= this.limits.maxRedirects) {
@@ -109,16 +120,36 @@ export class HttpFetchProvider implements WebFetchProvider {
     }
   }
 
-  /** Send one GET through the process-wide dispatcher, which applies the installed proxy policy. */
-  private async requestOnce(url: URL, signal: AbortSignal): Promise<Response> {
+  /**
+   * Send one GET. Unless private addresses are allowed, the destination must be public: a direct
+   * request resolves the name, requires every address to be public, and connects through a
+   * dispatcher pinned to those addresses; a proxied request, whose name the proxy resolves, is
+   * refused only for a non-public address literal or `localhost`. With private addresses allowed,
+   * the process-wide dispatcher (and its proxy policy) sends it unchecked.
+   */
+  private async requestOnce(url: URL, signal: AbortSignal, pinned: Dispatcher[]): Promise<Response> {
     const headers = {
       'user-agent': this.limits.userAgent,
       'accept': 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8',
     }
+    let dispatcher: Dispatcher | undefined
+    if (!this.limits.allowPrivateAddresses) {
+      const route = proxyRouteFor(url)
+      if (route.proxied) {
+        assertPublicLiteral(url)
+        dispatcher = route.dispatcher
+      } else {
+        const addresses = await resolveDestination(url, false)
+        signal.throwIfAborted()
+        const { Agent } = await import('undici')
+        dispatcher = new Agent({ connect: { lookup: pinnedLookup(addresses) } })
+        pinned.push(dispatcher)
+      }
+    }
     try {
       // Keep the Node-only transport out of browser-worker startup; a real request loads it here.
       const { fetch } = await import('undici')
-      return await fetch(url, { method: 'GET', redirect: 'manual', headers, signal })
+      return await fetch(url, { method: 'GET', redirect: 'manual', headers, signal, ...dispatcher === undefined ? {} : { dispatcher } })
     } catch (error: unknown) {
       throw translateAbortOrNetwork(error, signal)
     }

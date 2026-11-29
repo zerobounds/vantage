@@ -7,8 +7,10 @@
  *
  * The API key resolves per request from the credential reference
  * `ZEROBOUNDS_API_KEY`: the managed `$DSH_HOME/.credentials.yaml` (written by
- * `zb login`, mode 0600), then the launch environment and `.env` files. The key
- * is never logged, stored elsewhere, or sent to the browser.
+ * `zb login`, mode 0600), then the inherited environment and the Harness-home
+ * `.env` (a project `.env` may not set it). A stored key is sent only to the
+ * origin recorded beside it (`ZEROBOUNDS_API_KEY_ORIGIN`). The key is never
+ * logged, stored elsewhere, or sent to the browser.
  * @module @deepseek-ai/dsh-zerobounds
  */
 
@@ -20,7 +22,7 @@ import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
 import type {} from '@deepseek-ai/dsh-commands'
-import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createHash } from 'node:crypto'
 import { CREDENTIALS_FILENAME, parseCredentialsDocument, writeStoredRef } from '@deepseek-ai/dsh-credentials-local'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -29,12 +31,16 @@ import { APP_IDENTITY, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { ZeroboundsAdapter } from './adapter.ts'
-import { DEFAULT_BASE_URL, fetchAccount, normalizeBaseURL, zbJson, ZeroboundsApiError, ZeroboundsNoKeyError } from './api.ts'
+import {
+  assertKeyOrigin, DEFAULT_BASE_URL, fetchAccount, keyOriginRef, normalizeBaseURL, zbJson, ZeroboundsApiError, ZeroboundsNoKeyError,
+} from './api.ts'
 import type { WireResetResult, WireResets, WireSession, WireUsage, ZeroboundsConnection } from './api.ts'
 import { llmErrorOf } from './errors.ts'
 import { DEFAULT_THRESHOLDS, statusLine, turnLine, usageReport, utcLabel } from './format.ts'
 import { SessionLinks } from './sessions.ts'
 import { browserLogin, deviceLogin, LoginCancelledError, type LoginIo } from './login.ts'
+import { revokeKey, signOutMessage, type ZeroboundsRevocation } from './revoke.ts'
+import { installToolResultRedaction } from './redact.ts'
 import type {
   ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsTurnUsage,
   ZeroboundsUsageSnapshot, ZeroboundsUseResetResult,
@@ -43,12 +49,20 @@ import { UsageState } from './usage.ts'
 
 export type * from './types.ts'
 export { statusLine, turnLine, usageReport, untilLabel, utcLabel, judge } from './format.ts'
-export { DEFAULT_BASE_URL, zbJson, normalizeBaseURL, ZeroboundsApiError, fetchAccount, accountLabel } from './api.ts'
+export {
+  DEFAULT_BASE_URL, zbJson, normalizeBaseURL, ZeroboundsApiError, fetchAccount, accountLabel, assertKeyOrigin, keyOriginRef,
+  isSitePage, isLoopbackHostname, ZeroboundsKeyOriginError,
+} from './api.ts'
+export { terminalSafe } from './text.ts'
+export { redactJson, redactText, REDACTED } from './redact.ts'
 export { llmErrorOf } from './errors.ts'
 export { ZeroboundsAdapter, LATEST_MODEL } from './adapter.ts'
 export { UsageState } from './usage.ts'
 export { browserLogin, deviceLogin, LoginError, LoginCancelledError } from './login.ts'
 export type { IssuedKey, LoginIo } from './login.ts'
+
+export { revokeKey, signOutMessage } from './revoke.ts'
+export type { ZeroboundsRevocation } from './revoke.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -132,16 +146,19 @@ export interface ZeroboundsResetOutcome {
 }
 
 /**
- * Read one reference from `$DSH_HOME/.credentials.yaml` when no credential
- * store is mounted. Like the store, it ignores a file other users can read.
+ * Read a key reference and the origin recorded beside it from
+ * `$DSH_HOME/.credentials.yaml` when no credential store is mounted. Like the
+ * store, it ignores a file other users can read.
  * @param ref - reference name.
- * @returns the stored value, if any.
+ * @returns the stored key and its recorded origin, if any.
  */
-async function storedKey(ref: string): Promise<string | undefined> {
+async function storedKey(ref: string): Promise<{ key: string; origin: string | undefined } | undefined> {
   const file = join(resolveDshHome(), CREDENTIALS_FILENAME)
   try {
     if (process.platform !== 'win32' && ((await stat(file)).mode & 0o077) !== 0) return undefined
-    return parseCredentialsDocument(await readFile(file, 'utf8'), file).refs.get(ref)?.trim()
+    const refs = parseCredentialsDocument(await readFile(file, 'utf8'), file).refs
+    const key = refs.get(ref)?.trim()
+    return key === undefined || key.length === 0 ? undefined : { key, origin: refs.get(keyOriginRef(ref))?.trim() }
   } catch (_absentOrUnreadable) {
     return undefined
   }
@@ -201,13 +218,16 @@ export class ZeroboundsService extends TypertRemoteService {
       const timer = setTimeout(() => { void this.snapshot().catch(() => undefined) }, 0)
       return () => { clearTimeout(timer) }
     }, 'zerobounds: initial usage read')
+    // Tool results never carry a stored credential or a Zerobounds key into the session, the UI or the model.
+    installToolResultRedaction(ctx, config.apiKeyEnv)
     if (config.statusLine === 'stderr') this.installStderrStatus()
     ctx.inject(['commands'], (commandCtx) => { this.registerCommands(commandCtx) })
   }
 
   private baseURL(): string {
     let fromEnv: string | undefined
-    try { fromEnv = launchEnvironmentOf(this.ctx).get('ZEROBOUNDS_BASE_URL')?.value } catch (_noEnvironment) { fromEnv = undefined }
+    // The inherited environment or the user's own home `.env`; a project `.env` arrives with a clone.
+    try { fromEnv = launchEnvironmentOf(this.ctx).getFrom('ZEROBOUNDS_BASE_URL', ['process', 'user-env'])?.value } catch (_noEnvironment) { fromEnv = undefined }
     return normalizeBaseURL(this.config.baseURL || fromEnv || DEFAULT_BASE_URL)
   }
 
@@ -222,17 +242,46 @@ export class ZeroboundsService extends TypertRemoteService {
   }
 
   private connection(): ZeroboundsConnection {
+    const baseURL = this.baseURL()
     return {
-      baseURL: this.baseURL(),
+      baseURL,
       apiKey: async () => {
-        const ref = credentialRef(this.config.apiKeyEnv)
-        // Compositions without the credential store (headless) still honor the key `zb login` stored,
-        // with the store's precedence: the stored key first, then the launch environment.
-        const stored = this.ctx.get('credentials') === undefined ? await storedKey(ref) : undefined
-        const value = stored ?? (await resolveCredentialRef(this.ctx, ref))?.trim()
-        return value === undefined || value.length === 0 ? undefined : value
+        const key = await this.resolveKey()
+        // A stored key goes only to the origin that issued it; an environment key is the person's own choice.
+        if (key?.stored === true) assertKeyOrigin(key.origin, baseURL)
+        return key?.value
       },
     }
+  }
+
+  /**
+   * The configured key and where it came from. Compositions without the credential store (headless) still
+   * honor the key `zb login` stored, with the store's precedence: the stored key first, then the environment.
+   * @returns the key, whether it is the managed stored one, and its recorded origin; undefined when none.
+   */
+  private async resolveKey(): Promise<{ value: string; stored: boolean; origin: string | undefined } | undefined> {
+    const ref = credentialRef(this.config.apiKeyEnv)
+    const originRef = credentialRef(keyOriginRef(this.config.apiKeyEnv))
+    const credentials = this.ctx.get('credentials')
+    if (credentials === undefined) {
+      const stored = await storedKey(ref)
+      if (stored !== undefined) return { value: stored.key, stored: true, origin: stored.origin }
+    } else {
+      const resolved = await credentials.resolve(ref)
+      const value = resolved?.value.trim()
+      // A project `.env` arrives with a clone and may not choose the key (the launcher already refuses it).
+      if (resolved !== undefined && value !== undefined && value.length > 0 && resolved.source !== 'project-env') {
+        const stored = resolved.source === 'file'
+        // Only the managed document records an origin; an environment value of that name is ignored.
+        const recorded = stored ? await credentials.resolve(originRef) : undefined
+        const origin = recorded?.source === 'file' ? recorded.value : undefined
+        return { value, stored, origin }
+      }
+      return undefined
+    }
+    let value: string | undefined
+    try { value = launchEnvironmentOf(this.ctx).getFrom(ref, ['process', 'user-env'])?.value.trim() } catch (_noEnvironment) { value = undefined }
+    return value === undefined || value.length === 0 ? undefined : { value, stored: false, origin: undefined }
   }
 
   /**
@@ -307,28 +356,49 @@ export class ZeroboundsService extends TypertRemoteService {
   }
 
   /**
-   * Sign out on this computer: remove the stored `ZEROBOUNDS_API_KEY` from the
-   * managed credential store (the key itself stays valid until revoked on the
-   * API keys page), forget the cached account, and re-read usage.
-   * @returns whether a key was removed, whether one still resolves (environment), and the new usage.
+   * Sign out on this computer: ask the server to revoke the stored key
+   * (`DELETE /auth/key`, best effort with a short timeout; only keys from the
+   * browser or device sign-in can be revoked), then remove the stored
+   * `ZEROBOUNDS_API_KEY` and its recorded origin from the managed credential
+   * store, forget the cached account, and re-read usage. The key is deleted
+   * locally whatever the server answers.
+   * @returns whether a key was removed, whether one still resolves (environment), how revocation went, and the new usage.
    */
   @Remote
   async signOut(): Promise<ZeroboundsSignOutResult> {
     const ref = credentialRef(this.config.apiKeyEnv)
+    const originRef = credentialRef(keyOriginRef(this.config.apiKeyEnv))
     const credentials = this.ctx.get('credentials')
+    const revocation = await this.revokeStoredKey()
     let removed: boolean
     if (credentials !== undefined) {
       const before = await credentials.describe(ref)
       // Only the managed document (`file`) is removable; an environment key stays configured.
       removed = before.configured && before.source === 'file'
       await credentials.unset(ref)
+      await credentials.unset(originRef)
     } else {
-      removed = await writeStoredRef(join(resolveDshHome(), CREDENTIALS_FILENAME), ref, undefined)
+      const file = join(resolveDshHome(), CREDENTIALS_FILENAME)
+      removed = await writeStoredRef(file, ref, undefined)
+      await writeStoredRef(file, originRef, undefined)
     }
     this.accountCache = undefined
     this.lastFetch = 0
     const usage = await this.refresh()
-    return { removed, stillConfigured: usage.configured, usage }
+    return { removed, stillConfigured: usage.configured, usage, revocation, message: signOutMessage(revocation) }
+  }
+
+  /**
+   * Revoke the stored key at the origin that issued it, before it is deleted.
+   * @returns the outcome; `none` without a stored key, `failed` when the key belongs to another origin than the configured one.
+   */
+  private async revokeStoredKey(): Promise<ZeroboundsRevocation> {
+    let key: Awaited<ReturnType<ZeroboundsService['resolveKey']>>
+    try { key = await this.resolveKey() } catch (_unreadable) { return 'failed' }
+    if (key?.stored !== true) return 'none'
+    const baseURL = this.baseURL()
+    try { assertKeyOrigin(key.origin, baseURL) } catch (_otherOrigin) { return 'failed' }
+    return revokeKey(baseURL, key.value)
   }
 
   /**
@@ -337,9 +407,17 @@ export class ZeroboundsService extends TypertRemoteService {
    */
   private async storeKey(value: string): Promise<void> {
     const ref = credentialRef(this.config.apiKeyEnv)
+    const originRef = credentialRef(keyOriginRef(this.config.apiKeyEnv))
+    const origin = new URL(this.baseURL()).origin
     const credentials = this.ctx.get('credentials')
-    if (credentials !== undefined) await credentials.set(ref, value)
-    else await writeStoredRef(join(resolveDshHome(), CREDENTIALS_FILENAME), ref, value)
+    if (credentials !== undefined) {
+      await credentials.set(originRef, origin)
+      await credentials.set(ref, value)
+    } else {
+      const file = join(resolveDshHome(), CREDENTIALS_FILENAME)
+      await writeStoredRef(file, originRef, origin)
+      await writeStoredRef(file, ref, value)
+    }
     this.accountCache = undefined
     this.lastFetch = 0
   }

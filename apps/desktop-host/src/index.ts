@@ -19,6 +19,9 @@ import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 
 async function main(): Promise<void> {
+  // Under a standalone Node (the Linux Host), Electron's Node mode is meaningless here and would leak into every
+  // command the Host runs, turning another Electron application those commands start into a Node process.
+  if (process.versions.electron === undefined) delete process.env.ELECTRON_RUN_AS_NODE
   const runId = randomUUID() as PluginOperationRunId
   const authentication = receiveDesktopSecret(process)
   if (process.connected) process.send?.({ type: 'starting', runId }, (error) => {

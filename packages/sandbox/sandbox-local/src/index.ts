@@ -39,7 +39,8 @@ import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnfor
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
+import { bwrapProfileArgs, defaultProfileOptions, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
+import type { ProfileOptions } from './profiles.ts'
 
 /**
  * Classify one failed Windows ACL preparation step; the platform failure, or an
@@ -81,6 +82,13 @@ export interface Config {
   runnerFailureSignatures?: string[]
   /** Positive timeout for each functional probe; zero would mean unbounded to Node. */
   probeTimeoutMs?: number
+  /**
+   * `isolated` (the default) runs confined commands without network access
+   * (bwrap's own network namespace, Seatbelt's IP denial; the Landlock launcher
+   * cannot govern network); a command that needs the network asks for
+   * `danger-full-access` through the approval prompt. `host` keeps the host network.
+   */
+  network?: 'isolated' | 'host'
 }
 
 /** Probe whether `bwrap` can create the profile; the provider caches the bounded result. */
@@ -273,6 +281,7 @@ export class LocalSandboxProvider extends SandboxProvider {
     runnerCommand: z.array(z.string()).default([]),
     runnerFailureSignatures: z.array(z.string()).default([]),
     probeTimeoutMs: z.natural().default(5_000),
+    network: z.union([z.const('isolated'), z.const('host')]).default('isolated'),
   })
 
   /** Test hook (mirrors the bash executors' `internals`). */
@@ -281,6 +290,7 @@ export class LocalSandboxProvider extends SandboxProvider {
   private readonly runnerCommand: string[] | undefined
   private readonly configuredRunnerFailureSignatures: string[]
   private readonly probeTimeoutMs: number
+  private readonly isolateNetwork: boolean
   /** Cached chain verdict; undefined until the first confined wrap needs it. */
   private selectedRunner: SelectedRunner | 'unavailable' | undefined
   /**
@@ -312,6 +322,7 @@ export class LocalSandboxProvider extends SandboxProvider {
     this.runnerCommand = runner.length > 0 ? runner : undefined
     this.configuredRunnerFailureSignatures = runnerFailureSignatures
     this.probeTimeoutMs = config.probeTimeoutMs as number
+    this.isolateNetwork = (config.network ?? 'isolated') === 'isolated'
     assertPositiveFinite('probeTimeoutMs', this.probeTimeoutMs)
     // An operator-supplied runner does not use the ACL backend. The registry
     // remains optional and may be mounted after this provider.
@@ -340,12 +351,17 @@ export class LocalSandboxProvider extends SandboxProvider {
    *   signatures, and structured runner-failure rules; throws the fail-closed
    *   `SANDBOX_UNAVAILABLE` error when the platform has no usable runner.
    */
+  /** The hidden Harness home (resolved per wrap, as `$DSH_HOME` decides it) and the configured network isolation. */
+  private profileOptions(): ProfileOptions {
+    return { ...defaultProfileOptions(), isolateNetwork: this.isolateNetwork }
+  }
+
   async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
     signal?.throwIfAborted()
     policy = { ...policy, workspaceRoot: canonicalPath(policy.workspaceRoot) }
     if (this.runnerCommand !== undefined) {
       return Promise.resolve<ConfinedArgv>({
-        argv: [...this.runnerCommand, ...bwrapProfileArgs(policy), '--', ...argv],
+        argv: [...this.runnerCommand, ...bwrapProfileArgs(policy, this.profileOptions()), '--', ...argv],
         enforcement: 'full',
         denialSignatures: DENIAL_SIGNATURES.runnerCommand,
         runnerFailureRules: [{ fatalSignatures: this.configuredRunnerFailureSignatures }],
@@ -364,9 +380,9 @@ export class LocalSandboxProvider extends SandboxProvider {
   /** The selected rung's runner invocation (program + profile arguments) for one policy. */
   private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): string[] {
     switch (runner) {
-      case 'bwrap': return ['bwrap', ...bwrapProfileArgs(policy)]
-      case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy)]
-      case 'seatbelt': return [this.seatbeltExec(), ...seatbeltProfileArgs(policy)]
+      case 'bwrap': return ['bwrap', ...bwrapProfileArgs(policy, this.profileOptions())]
+      case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy, this.profileOptions())]
+      case 'seatbelt': return [this.seatbeltExec(), ...seatbeltProfileArgs(policy, this.profileOptions())]
       case 'windows-acl': return this.windowsAclRunnerArgv(policy)
       default: return assertNever(runner)
     }

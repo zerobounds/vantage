@@ -2,7 +2,10 @@ import type { ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/typ
 /** Native welcome operations using the shared Web authentication and RPC APIs. */
 
 import { randomUUID } from 'node:crypto'
-import { ZEROBOUNDS_DEFAULT_BASE_URL, ZEROBOUNDS_KEY_REF, zeroboundsAccountBackend, type DesktopAccountBackend, type ZeroboundsAccountDeps } from './zerobounds-account.ts'
+import {
+  normalizeZeroboundsBaseURL, storeZeroboundsKey, ZEROBOUNDS_DEFAULT_BASE_URL, ZEROBOUNDS_KEY_REF, zeroboundsAccountBackend,
+  type DesktopAccountBackend, type ZeroboundsAccountDeps,
+} from './zerobounds-account.ts'
 
 /** Metadata needed before the native entry or workspace becomes visible. */
 export interface WelcomeState {
@@ -150,7 +153,8 @@ export function connectDesktopWelcome(
       try {
         const { ref } = await settingsAndReference()
         if (ref === undefined) return { ok: false }
-        await invoke({ namespace: 'credentials', method: 'set', args: { ref, value: apiKey } })
+        // The pasted key belongs to the configured API's origin; the Host sends it nowhere else.
+        await storeZeroboundsKey(invoke, normalizeZeroboundsBaseURL(account.baseURL()), apiKey)
         return { ok: true }
       } catch {
         // Provider diagnostics may contain credentials; the native form owns failure copy.

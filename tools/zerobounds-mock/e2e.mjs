@@ -71,7 +71,8 @@ try {
   const credentials = join(home, '.credentials.yaml')
   const modeOf = () => (statSync(credentials).mode & 0o777).toString(8)
   const browserLog = join(work, 'fake-browser.log')
-  const fakeBrowser = { ZB_BROWSER: join(ROOT, 'tools/zerobounds-mock/fake-browser.mjs'), ZB_FAKE_BROWSER_LOG: browserLog }
+  // The browser stand-in is a test hook that only a test run (NODE_ENV=test) honors.
+  const fakeBrowser = { NODE_ENV: 'test', ZB_BROWSER: join(ROOT, 'tools/zerobounds-mock/fake-browser.mjs'), ZB_FAKE_BROWSER_LOG: browserLog }
 
   // Browser sign-in (the default): PKCE + loopback callback, answered by the fake browser.
   let r = await zb(['login'], { extraEnv: { ...fakeBrowser, ZB_FAKE_BROWSER_DECISION: 'approve' } })

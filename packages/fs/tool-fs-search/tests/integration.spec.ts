@@ -219,6 +219,24 @@ describe('search tools over the real subprocess service + the packaged rg', () =
       expect(output).toContain('notes.md\nLine 1: alpha appears here too')
     })
 
+    it('never shows a match inside a credential file, named or met in the search', async () => {
+      const home = join(dir, 'home')
+      await mkdir(home)
+      await writeFile(join(home, '.credentials.yaml'), 'ZEROBOUNDS_API_KEY: zbt_dummy_value\n')
+      await writeFile(join(home, '.env'), 'ZEROBOUNDS_API_KEY=zbt_dummy_value\n')
+      await writeFile(join(dir, 'src', 'plain.ts'), 'zbt_dummy_value in code\n')
+      vi.stubEnv('DSH_HOME', home)
+      try {
+        for (const path of [undefined, 'home', 'home/.credentials.yaml', 'home/.env']) {
+          const output = text(await call('grep', { pattern: 'zbt_dummy', ...path === undefined ? {} : { path } }, agent()))
+          expect(output).not.toContain('ZEROBOUNDS_API_KEY')
+        }
+        expect(text(await call('grep', { pattern: 'zbt_dummy' }, agent()))).toContain('plain.ts')
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it('greps a single FILE target', async () => {
       const result = await call('grep', { pattern: 'alpha', path: 'notes.md' }, agent())
       expect(text(result)).toBe('Found 1 match\n\nnotes.md\nLine 1: alpha appears here too')

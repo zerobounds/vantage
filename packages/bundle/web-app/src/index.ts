@@ -13,8 +13,11 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { auditStartupEntries } from '@deepseek-ai/dsh-app-boot'
@@ -142,10 +145,46 @@ function spawnBrowserLauncher(url: string): ChildProcess {
   })
 }
 
-/** Hand one URL to the operating system's default browser. */
+/** How long the launcher page stays on disk; the browser reads it at once. */
+const LAUNCHER_PAGE_LIFETIME_MS = 120_000
+
+/**
+ * Write a page that sends the browser to `url`, in a fresh directory only this
+ * user can read, so the login URL and its token are on no process's command
+ * line: the opener and the browser receive the page's file URL instead. The
+ * page is removed after two minutes, on cancellation, or when this process exits.
+ * @param url - the login URL.
+ * @returns the page's file URL and a function that deletes it.
+ */
+function writeLauncherPage(url: string): { fileUrl: string; remove: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'zb-web-open-'))
+  const page = join(dir, 'open.html')
+  const target = JSON.stringify(url).replaceAll('<', String.raw`\u003c`)
+  const attribute = url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+  writeFileSync(page, [
+    '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">',
+    `<meta http-equiv="refresh" content="0;url=${attribute}"><title>Zerobounds Harness</title>`,
+    `<script>location.replace(${target})</script>`,
+  ].join(''), { mode: 0o600 })
+  return { fileUrl: pathToFileURL(page).href, remove: () => { rmSync(dir, { recursive: true, force: true }) } }
+}
+
+/**
+ * Hand one URL to the operating system's default browser, through a
+ * launcher page for an `http(s)` URL (see {@link writeLauncherPage}).
+ */
 async function openBrowser(url: string, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted()
-  const launcher = spawnBrowserLauncher(url)
+  let target = url
+  if (/^https?:/u.test(url)) {
+    const page = writeLauncherPage(url)
+    const timer = setTimeout(page.remove, LAUNCHER_PAGE_LIFETIME_MS)
+    timer.unref()
+    process.once('exit', page.remove)
+    signal?.addEventListener('abort', () => { clearTimeout(timer); page.remove() }, { once: true })
+    target = page.fileUrl
+  }
+  const launcher = spawnBrowserLauncher(target)
   let launcherStderr = ''
   launcher.stderr?.setEncoding('utf8')
   launcher.stderr?.on('data', (chunk: string) => { launcherStderr += chunk })

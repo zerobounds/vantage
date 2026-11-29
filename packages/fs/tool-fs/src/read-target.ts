@@ -7,10 +7,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { isCredentialPath } from '@deepseek-ai/dsh-sandbox'
 import { sessionResolveOptions } from './session-cwd.ts'
 
 /**
- * Resolve a model-supplied path, observe absence, and require a regular file.
+ * Resolve a model-supplied path, observe absence, and require a regular file
+ * that is not a credential file (whichever filesystem backend is mounted).
  * @param ctx - the plugin context providing filesystem resolution and observation events.
  * @param exec - the current tool execution, including the owning Agent and cancellation.
  * @param requestedPath - the raw path supplied to the tool.
@@ -22,6 +24,9 @@ export async function resolveRegularReadTarget(
   requestedPath: string,
 ): Promise<{ target: FsTarget; info: FsInfo }> {
   const target = await ctx.fs.resolve(requestedPath, await sessionResolveOptions(ctx, exec))
+  if (isCredentialPath(ctx.fs.processPath(target))) {
+    throw new FsError(`cannot read "${target.displayPath}": it holds credentials, which are never read into a conversation`, 'FS_PERMISSION_DENIED')
+  }
   const info = await ctx.fs.stat(target, exec.signal)
   if (info === undefined) {
     ctx.emit('fs/observed', target, { kind: 'absent' }, exec)

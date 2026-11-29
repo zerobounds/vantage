@@ -18,6 +18,7 @@
     { "path": "../../credentials/credentials" },
     { "path": "../../credentials/credentials-local" },
     { "path": "../../interaction/commands" },
+    { "path": "../../core/tools" },
     { "path": "../../core/session" },
     { "path": "../../llm/llm" },
     { "path": "../../typert/protocol" }

@@ -5,7 +5,7 @@ import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
 import { CONNECT_PATH } from '@deepseek-ai/dsh-client-connection'
 import type { ConnectionInteractions } from './types.ts'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
-import type { CredentialProvider, CredentialRecord } from '@deepseek-ai/dsh-credentials'
+import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type {
   ConnectionIndexRequest,
   ConnectionIndexResponse,
@@ -29,20 +29,27 @@ const GENERATED_COOKIE_NAME = new RegExp(`^${COOKIE_PREFIX}[A-Za-z0-9_-]{43}$`, 
  */
 const RETAINED_OTHER_COOKIES = 16
 const COOKIE_PAYLOAD_VERSION = 1
-const STORED_SECRET_VERSION = 1
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/
-const PROCESS_LAUNCH_TOKENS = new WeakMap<object, string>()
 
-interface StoredSecretPayload {
-  readonly version: typeof STORED_SECRET_VERSION
-  readonly secret: string
+/**
+ * One process's authentication state, kept across Token plugin reloads: the cookie signing secret, which exists only
+ * in this process's memory (a confined command can read files, never this), the launch id every cookie is bound to,
+ * and the unused launch tokens with their expiry times. A token works once.
+ */
+interface ProcessAuthState {
+  readonly secret: Buffer
+  readonly launchId: string
+  readonly tokens: Map<string, number>
 }
+const PROCESS_STATES = new WeakMap<object, ProcessAuthState>()
 
 interface BrowserCookiePayload {
   readonly version: typeof COOKIE_PAYLOAD_VERSION
   readonly authority: string
   readonly issuedAt: number
   readonly expiresAt: number
+  /** The launch the cookie was issued by; a cookie from another launch, however signed, is refused. */
+  readonly launch: string
 }
 
 interface ApiCookiePayload extends Omit<BrowserCookiePayload, 'version'> {
@@ -70,11 +77,20 @@ function decodeBase64Url(value: string): Buffer | undefined {
   return encodeBase64Url(decoded) === value ? decoded : undefined
 }
 
-function processLaunchToken(owner: object): string {
-  const existing = PROCESS_LAUNCH_TOKENS.get(owner)
+/** Test hook: the in-memory state tests sign forged cookies with; production never reads it from outside. */
+export const internals = {
+  /**
+   * @param owner - the process owner.
+   * @returns that owner's signing secret and launch id.
+   */
+  stateOf: (owner: object): { readonly secret: Buffer; readonly launchId: string } => processState(owner),
+}
+
+function processState(owner: object): ProcessAuthState {
+  const existing = PROCESS_STATES.get(owner)
   if (existing !== undefined) return existing
-  const created = encodeBase64Url(randomBytes(SECRET_BYTES))
-  PROCESS_LAUNCH_TOKENS.set(owner, created)
+  const created = { secret: randomBytes(SECRET_BYTES), launchId: encodeBase64Url(randomBytes(16)), tokens: new Map<string, number>() }
+  PROCESS_STATES.set(owner, created)
   return created
 }
 
@@ -97,26 +113,6 @@ function requestAudience(headers: ConnectionTrustRequest['headers'], secure: boo
   } catch {
     return undefined
   }
-}
-
-function canonicalSecret(value: unknown): Buffer | undefined {
-  if (typeof value !== 'string') return undefined
-  const decoded = decodeBase64Url(value)
-  if (decoded === undefined || decoded.byteLength !== SECRET_BYTES) return undefined
-  return decoded
-}
-
-function storedSecret(record: CredentialRecord | undefined): Buffer | undefined {
-  if (record === undefined) return undefined
-  if (record.kind !== 'grant' || !isRecord(record.payload)
-    || record.payload.version !== STORED_SECRET_VERSION) {
-    throw new Error('host-authentication-token: browser-session credential record has an unsupported format')
-  }
-  const secret = canonicalSecret(record.payload.secret)
-  if (secret === undefined) {
-    throw new Error('host-authentication-token: browser-session credential record has an invalid secret')
-  }
-  return secret
 }
 
 function tokenMatches(actual: string, expected: string): boolean {
@@ -227,47 +223,32 @@ function decodeCookie(value: string, secret: Buffer): CookiePayload | undefined 
     || version !== `v${decoded.version}`
     || typeof decoded.authority !== 'string'
     || typeof decoded.issuedAt !== 'number' || !Number.isSafeInteger(decoded.issuedAt)
-    || typeof decoded.expiresAt !== 'number' || !Number.isSafeInteger(decoded.expiresAt)) return undefined
-  const payload = { authority: decoded.authority, issuedAt: decoded.issuedAt, expiresAt: decoded.expiresAt }
+    || typeof decoded.expiresAt !== 'number' || !Number.isSafeInteger(decoded.expiresAt)
+    || typeof decoded.launch !== 'string') return undefined
+  const payload = { authority: decoded.authority, issuedAt: decoded.issuedAt, expiresAt: decoded.expiresAt, launch: decoded.launch }
   if (decoded.version === COOKIE_PAYLOAD_VERSION) return { version: COOKIE_PAYLOAD_VERSION, ...payload }
   if (typeof decoded.id !== 'string' || decoded.id.length === 0) return undefined
   return { version: 2, ...payload, id: decoded.id as PeerId }
 }
 
-async function initializeSecret(credentials: CredentialProvider): Promise<Buffer> {
-  const generated: StoredSecretPayload = {
-    version: STORED_SECRET_VERSION,
-    secret: encodeBase64Url(randomBytes(SECRET_BYTES)),
-  }
-  const record = await credentials.modifyRecord(AUTH_RECORD_KEY, (current) => {
-    if (current !== undefined) {
-      storedSecret(current)
-      return Promise.resolve(undefined)
-    }
-    return Promise.resolve({ kind: 'grant', payload: generated })
-  })
-  const secret = storedSecret(record)
-  if (secret === undefined) {
-    throw new Error('host-authentication-token: browser-session credential record was not created')
-  }
-  return secret
-}
-
 /**
- * Process launch-token exchange and persistent signed-cookie verification.
- * The Token plugin loads the credential provider's signing secret during activation
- * and retains it for synchronous request authentication.
+ * Single-use launch-token exchange and signed-cookie verification. The
+ * signing secret is generated in memory for this process and never written
+ * down, so cookies last at most as long as the process, and every cookie is
+ * bound to this launch.
  */
 export class BrowserAuth {
-  private readonly launchToken: string
+  private readonly state: ProcessAuthState
   private readonly maxAgeMilliseconds: number
+  private readonly tokenMaxAgeMilliseconds: number
 
   private constructor(
     processOwner: object,
-    private readonly secret: Buffer,
     maxAgeDays: number,
+    tokenMaxAgeMinutes: number,
   ) {
-    this.launchToken = processLaunchToken(processOwner)
+    this.state = processState(processOwner)
+    this.tokenMaxAgeMilliseconds = tokenMaxAgeMinutes * 60_000
     this.maxAgeMilliseconds = maxAgeDays * DAY_MILLISECONDS
     if (!Number.isSafeInteger(this.maxAgeMilliseconds)
       || !Number.isSafeInteger(Date.now() + this.maxAgeMilliseconds)) {
@@ -276,30 +257,69 @@ export class BrowserAuth {
   }
 
   /**
-   * Initialize browser authentication and create its durable signing secret
-   * when this Harness home has none.
-   * @param processOwner - root application context retaining one token across Token plugin reloads.
-   * @param credentials - persistent credential provider for the Web profile.
-   * @param maxAgeDays - positive absolute browser-cookie lifetime in days.
-   * @returns initialized authentication owner with the process owner's launch token.
+   * Initialize browser authentication. The signing secret earlier versions
+   * kept in the credential store, where confined commands could read it, is
+   * deleted.
+   * @param processOwner - root application context retaining the state across Token plugin reloads.
+   * @param credentials - credential provider of the Web profile, for removing the old stored secret.
+   * @param maxAgeDays - positive absolute browser-cookie lifetime in days (never past this process).
+   * @param tokenMaxAgeMinutes - how long a launch token stays usable.
+   * @returns initialized authentication owner sharing the process owner's state.
    */
   static async create(
     processOwner: object,
     credentials: CredentialProvider,
     maxAgeDays: number,
+    tokenMaxAgeMinutes = 15,
   ): Promise<BrowserAuth> {
-    return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays)
+    try {
+      if (await credentials.readRecord(AUTH_RECORD_KEY) !== undefined) await credentials.deleteRecord(AUTH_RECORD_KEY)
+    } catch (error) {
+      console.warn('[host-authentication-token] could not remove the stored browser-session secret:', error)
+    }
+    return new BrowserAuth(processOwner, maxAgeDays, tokenMaxAgeMinutes)
   }
 
   /**
-   * Add this process's launch token to the caller's application URL.
+   * Add a new launch token to the caller's application URL. Each call mints
+   * its own token, which works once, within the token lifetime.
    * @param baseUrl - clean browser URL whose authority and mount are preserved.
-   * @returns the same URL carrying the process token as its sole authentication input.
+   * @returns the same URL carrying the token as its sole authentication input.
    */
   authenticatedUrl(baseUrl: string): string {
     const url = new URL(baseUrl)
-    url.searchParams.set(TOKEN_QUERY, this.launchToken)
+    const token = encodeBase64Url(randomBytes(SECRET_BYTES))
+    this.prune()
+    this.state.tokens.set(token, Date.now() + this.tokenMaxAgeMilliseconds)
+    url.searchParams.set(TOKEN_QUERY, token)
     return url.href
+  }
+
+  /** Drop expired launch tokens. */
+  private prune(): void {
+    const now = Date.now()
+    for (const [token, expiresAt] of this.state.tokens) if (expiresAt <= now) this.state.tokens.delete(token)
+  }
+
+  /**
+   * Use up a launch token.
+   * @param candidate - the token a request presented.
+   * @returns true once for an unexpired token this process minted.
+   */
+  private consume(candidate: string): boolean {
+    this.prune()
+    for (const token of this.state.tokens.keys()) {
+      if (tokenMatches(candidate, token)) {
+        this.state.tokens.delete(token)
+        return true
+      }
+    }
+    return false
+  }
+
+  /** The signing secret of this process. */
+  private get secret(): Buffer {
+    return this.state.secret
   }
 
   /**
@@ -325,7 +345,7 @@ export class BrowserAuth {
     if (tokens.length > 0) {
       const authority = requestAudience(req.headers, secure)
       if (req.method === 'GET' && url.pathname === '/' && tokens.length === 1
-        && authority !== undefined && tokenMatches(tokens.join(''), this.launchToken)) {
+        && authority !== undefined && this.consume(tokens.join(''))) {
         const issuedAt = Date.now()
         const expiresAt = issuedAt + this.maxAgeMilliseconds
         const value = encodeCookie({
@@ -333,6 +353,7 @@ export class BrowserAuth {
           authority,
           issuedAt,
           expiresAt,
+          launch: this.state.launchId,
         }, this.secret)
         const name = cookieName(authority)
         const minted = sessionCookie(name, value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure)
@@ -389,14 +410,14 @@ export class BrowserAuth {
     const tokens = url.searchParams.getAll(TOKEN_QUERY)
     const authority = requestAudience(req.headers, secure)
     if (req.method !== 'GET' || url.pathname !== CONNECT_PATH || tokens.length !== 1
-      || authority === undefined || !tokenMatches(tokens.join(''), this.launchToken)) {
+      || authority === undefined || !this.consume(tokens.join(''))) {
       this.writeUnauthorized(req, res)
       return
     }
     const issuedAt = Date.now()
     const expiresAt = issuedAt + this.maxAgeMilliseconds
     const id = publish(interactions)
-    const value = encodeCookie({ version: 2, authority, id, issuedAt, expiresAt }, this.secret)
+    const value = encodeCookie({ version: 2, authority, id, issuedAt, expiresAt, launch: this.state.launchId }, this.secret)
     res.writeHead(302, {
       'cache-control': 'no-store',
       'location': './api/remote.mux',
@@ -436,7 +457,7 @@ export class BrowserAuth {
     const value = cookieValue(rawCookie, cookieName(authority))
     if (value === undefined) return undefined
     const payload = decodeCookie(value, this.secret)
-    if (payload === undefined || payload.authority !== authority) return undefined
+    if (payload === undefined || payload.authority !== authority || !tokenMatches(payload.launch, this.state.launchId)) return undefined
     const now = Date.now()
     if (payload.issuedAt > now || payload.expiresAt <= now || payload.expiresAt <= payload.issuedAt
       || payload.expiresAt - payload.issuedAt > this.maxAgeMilliseconds) return undefined

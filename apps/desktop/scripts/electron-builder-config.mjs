@@ -3,7 +3,7 @@ import { officePackageDirectories } from '../../../scripts/libreoffice-packages.
 import { checkKeyRoles, parseKeyList } from '../../../scripts/release/update-keys.mjs'
 import { X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
@@ -320,6 +320,8 @@ export function createElectronBuilderConfig(
     afterPack: async context => {
       const { verifyDesktopRuntime } = await import('../lib/types/runtime-tree.js')
       const resourcesDir = context.packager.getResourcesDir(context.appOutDir)
+      // electron-builder removes Electron's own default app only from a downloaded dist, not from electronDist.
+      if (packagesLinux) await rm(join(resourcesDir, 'default_app.asar'), { force: true })
       if (resolvedPlatform === 'darwin' && update !== undefined) {
         await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
           context.packager.appInfo.updaterCacheDirName)
@@ -391,6 +393,8 @@ export function createElectronBuilderConfig(
       },
     },
     appImage: {
+      // No `--no-sandbox` in the desktop entry; the AppRun launcher stops with the fix when the sandbox is unavailable.
+      executableArgs: [],
       artifactName: `zerobounds-harness-\${version}-linux-\${arch}${output.suffix}.AppImage`,
     },
     nsis: {

@@ -54,6 +54,8 @@ describe('desktop welcome Web operations', () => {
     expect(await backend.analyticsEnabled()).toBe(false)
     expect(await backend.save('zbt_example')).toEqual({ ok: true })
     expect(host.keys.get('ZEROBOUNDS_API_KEY')).toBe('zbt_example')
+    // The pasted key is bound to the configured API's origin.
+    expect(host.keys.get('ZEROBOUNDS_API_KEY_ORIGIN')).toBe('https://chat.zerobounds.org')
     expect(await backend.read()).toEqual({ loggedIn: true, hasApiKey: true, writable: true, localePreference: null, themePreference: 'system' })
     for (const [input, init] of host.send.mock.calls) {
       expect(input).toMatch(/^http:\/\/127\.0\.0\.1:19387\/api\//u)

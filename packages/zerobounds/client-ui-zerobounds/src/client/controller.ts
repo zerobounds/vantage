@@ -4,6 +4,7 @@
  * Remote namespace); the API key itself never reaches the browser.
  */
 import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import { isSitePage } from './site.ts'
 import type {
   ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsUsageSnapshot,
   ZeroboundsUseResetResult,
@@ -59,6 +60,8 @@ export class ZeroboundsController {
   readonly signIn = createSnapshotStore<ZeroboundsSignInView | null>(null)
   /** Whether the approval page could not be opened automatically (pop-up blocked). */
   readonly pageBlocked = createSnapshotStore<boolean>(false)
+  /** What the last sign-out said about the key (not revoked, or a pasted key); null when there is nothing to add. */
+  readonly signOutNote = createSnapshotStore<string | null>(null)
   private stopped = false
   private inflight = false
   private accountInflight = false
@@ -117,12 +120,14 @@ export class ZeroboundsController {
     this.configured = snapshot.configured
   }
 
-  /** Remove the stored key on this computer. */
+  /** Revoke the stored key (keys from sign-in) and remove it from this computer. */
   async signOut(): Promise<void> {
     try {
       const result = await this.remote.signOut()
       if (!result.ok) { console.warn('[zerobounds] sign-out failed:', result.error); return }
       if (this.stopped) return
+      // An older Host answers without a message.
+      this.signOutNote.set(result.value.message ?? null)
       this.account.set(null)
       this.accountKnown.set(true)
       this.signIn.set(null)
@@ -157,6 +162,9 @@ export class ZeroboundsController {
    * @param tab - a tab prepared during the click, if any.
    */
   openApprovalPage(url: string, tab: OpenedWindow | null = null): void {
+    const site = this.usage.getSnapshot()?.siteUrl
+    // Only a page of the site this Harness signs in to is opened.
+    if (site !== undefined && !isSitePage(url, site)) { tab?.close(); return }
     if (tab !== null && !tab.closed) { tab.location.replace(url); return }
     const opened = this.env.open(url)
     // Desktop hands the URL to the system browser and reports no window either way.
@@ -263,6 +271,7 @@ export type ZeroboundsHooks = {
   zbAccountKnown: ObservableSnapshot<boolean>
   zbSignIn: ObservableSnapshot<ZeroboundsSignInView | null>
   zbPageBlocked: ObservableSnapshot<boolean>
+  zbSignOutNote: ObservableSnapshot<string | null>
 }
 
 /**
@@ -273,6 +282,6 @@ export type ZeroboundsHooks = {
 export function hooksOf(controller: ZeroboundsController): ZeroboundsHooks {
   return {
     zbUsage: controller.usage, zbAccount: controller.account, zbAccountKnown: controller.accountKnown,
-    zbSignIn: controller.signIn, zbPageBlocked: controller.pageBlocked,
+    zbSignIn: controller.signIn, zbPageBlocked: controller.pageBlocked, zbSignOutNote: controller.signOutNote,
   }
 }

@@ -2,19 +2,21 @@
 /** Bootstrap serialization and resource creation in the receiving document's environment. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runInNewContext } from 'node:vm'
-import { createHtmlDocument } from '../src/client/html/bootstrap.ts'
+import { createHtmlDocument, INTERACTIVE_PREVIEW_POLICY } from '../src/client/html/bootstrap.ts'
 import { decodeText, encodeText } from '../src/client/html/bytes.ts'
 
 afterEach(() => { vi.restoreAllMocks() })
 
-function run(html: string) {
+function run(html: string, nonce?: string) {
   const open = vi.fn()
   const write = vi.fn<(html: string) => void>()
   const close = vi.fn()
   const createObjectURL = vi.fn<(blob: Blob) => string>().mockImplementation(() => `blob:null/resource-${createObjectURL.mock.calls.length}`)
-  const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'))
+  const opening = /<script(?: nonce="[^"]*")?>/u.exec(html)!
+  const script = html.slice(opening.index + opening[0].length, html.lastIndexOf('</script>'))
   runInNewContext(script, {
-    document: { open, write, close }, URL: { createObjectURL }, Blob, DOMParser, atob, TextDecoder,
+    document: { open, write, close, currentScript: nonce === undefined ? null : { nonce } },
+    URL: { createObjectURL }, Blob, DOMParser, atob, TextDecoder,
   })
   return { open, write, close, createObjectURL, document: new DOMParser().parseFromString(write.mock.calls[0]![0], 'text/html') }
 }
@@ -22,6 +24,15 @@ function run(html: string) {
 const utf8 = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text)
 
 describe('HTML bootstrap', () => {
+  it('passes the parent page nonce to the bootstrap and to every written script', () => {
+    const source = '<!doctype html><html><head></head><body><script>window.a=1</script><script src="x.js"></script></body></html>'
+    const html = createHtmlDocument({ data: utf8(source), assets: [] }, 'pageNonce_1')
+    expect(html).toContain('<script nonce="pageNonce_1">')
+    const result = run(html, 'pageNonce_1')
+    expect([...result.document.querySelectorAll('script')].map(script => script.getAttribute('nonce'))).toEqual(['pageNonce_1', 'pageNonce_1'])
+    expect(createHtmlDocument({ data: utf8(source), assets: [] }, '"><script>')).not.toContain('<script nonce=')
+  })
+
   it('carries UTF-8 and script-ending text as data, then writes the unchanged complete HTML', () => {
     const source = '<!doctype html><html lang="zh"><body>你好<script>window.value="</script><p>文本</p>"</script></body></html>'
     const html = createHtmlDocument({ data: utf8(source), assets: [] })
@@ -50,6 +61,19 @@ describe('HTML bootstrap', () => {
     expect(result.document.querySelector('link')?.getAttribute('href')).toBe('blob:null/resource-2')
     expect(result.document.querySelector('base')?.getAttribute('href')).toBe('https://example.invalid/assets/')
     expect(result.document.documentElement.lang).toBe('en')
+  })
+
+  it('applies a policy that refuses network, frames, workers, forms and base before the bootstrap runs', () => {
+    const html = createHtmlDocument({ data: utf8('<p>x</p>'), assets: [] })
+    const parsed = new DOMParser().parseFromString(html, 'text/html')
+    const first = parsed.head.firstElementChild?.nextElementSibling
+    expect(first?.getAttribute('http-equiv')).toBe('Content-Security-Policy')
+    expect(first?.getAttribute('content')).toBe(INTERACTIVE_PREVIEW_POLICY)
+    expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<script>'))
+    const directives = new Map(INTERACTIVE_PREVIEW_POLICY.split(';').map(part => part.trim().split(/\s+/u)).map(([name, ...values]) => [name, values]))
+    for (const name of ['default-src', 'connect-src', 'frame-src', 'worker-src', 'object-src', 'form-action', 'base-uri']) {
+      expect(directives.get(name)).toEqual(["'none'"])
+    }
   })
 
   it('rejects non-UTF-8 root and asset bytes before creating an iframe document', () => {

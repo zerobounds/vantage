@@ -98,6 +98,13 @@ export interface ZeroboundsSignOutResult {
   readonly stillConfigured: boolean
   /** Usage after signing out. */
   readonly usage: ZeroboundsUsageSnapshot
+  /**
+   * How asking the server to revoke the key went: `revoked`, `pasted` (a pasted key, which only the API keys
+   * page revokes), `failed` (unreachable, or another answer), or `none` (no stored key).
+   */
+  readonly revocation: 'revoked' | 'pasted' | 'failed' | 'none'
+  /** What to tell the person about the key beyond "signed out"; null when there is nothing to add. */
+  readonly message: string | null
 }
 
 /** Where an in-app sign-in is. */

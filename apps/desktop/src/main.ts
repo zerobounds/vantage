@@ -43,7 +43,7 @@ import { desktopUpdateChannel } from './update-channel.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
-import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
+import { applicationRequestHeaders, createApplicationNonce, serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
@@ -211,7 +211,6 @@ protocol.registerSchemesAsPrivileged([{
     standard: true,
     secure: true,
     supportFetchAPI: true,
-    corsEnabled: true,
     stream: true,
     codeCache: true,
   },
@@ -222,6 +221,15 @@ interface RuntimeResources {
   readonly node: string
   readonly pnpm: string
   readonly dsh: string
+}
+
+/**
+ * Whether windows offer Chromium's developer tools: always in a development launch, and in a packaged app only when
+ * `ZB_DESKTOP_DEVTOOLS=1` is set in the environment that starts it.
+ * @returns true when the developer tools may open.
+ */
+function developerToolsEnabled(): boolean {
+  return !app.isPackaged || process.env.ZB_DESKTOP_DEVTOOLS === '1'
 }
 
 function runtimeResources(): RuntimeResources {
@@ -332,7 +340,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       sandbox: true,
       webSecurity: true,
       webviewTag: primary,
-      devTools: true,
+      devTools: developerToolsEnabled(),
       // Chromium's spellchecker downloads Hunspell dictionaries from Google's CDN; keep it off.
       spellcheck: false,
     },
@@ -856,6 +864,8 @@ async function main(): Promise<void> {
     window.once('closed', () => { resolve() })
   })
 
+  // Proves to forwardWebRequest that the application document, not another frame in its window, sent a request.
+  const applicationNonce = createApplicationNonce()
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url)
     // Shell-owned documents live in the application bundle and never pass through the Host.
@@ -869,7 +879,7 @@ async function main(): Promise<void> {
       if (backend.host === undefined || hostUrl === undefined || hostCookie === undefined) {
         return Promise.resolve(new Response(null, { status: 503 }))
       }
-      return forwardWebRequest(request, hostUrl, hostCookie)
+      return forwardWebRequest(request, hostUrl, hostCookie, applicationNonce)
     }
     return Promise.resolve(new Response(null, { status: 404 }))
   })
@@ -905,7 +915,12 @@ async function main(): Promise<void> {
     return browserGuests.release(event.sender, lease)
   })
 
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
+  // One listener per session event: Electron keeps only the last one registered.
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${SCHEME}://app/*`, 'ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
+    if (details.url.startsWith(`${SCHEME}:`)) {
+      callback({ requestHeaders: applicationRequestHeaders(details, applicationNonce) })
+      return
+    }
     if (hostUrl === undefined || hostCookie === undefined || details.webContentsId !== mainWindow?.webContents.id) {
       callback({})
       return
@@ -1296,22 +1311,21 @@ async function main(): Promise<void> {
         quitWithoutConfirmation()
       } },
     ] : [],
-    { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu },
+    ...developerToolsEnabled() ? [{ role: 'toggleDevTools' as const, label: currentDesktopLocale().messages.toggleDevToolsMenu }] : [],
     { type: 'separator' },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
       : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },
   ]
-  const devToolsF12Shortcut: MenuItemConstructorOptions = { role: 'toggleDevTools', visible: false, accelerator: 'F12' }
-  const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = [
-    { role: 'toggleDevTools', visible: false },
-    devToolsF12Shortcut,
-  ]
+  const devToolsF12Shortcut: MenuItemConstructorOptions[] = developerToolsEnabled()
+    ? [{ role: 'toggleDevTools', visible: false, accelerator: 'F12' }] : []
+  const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = developerToolsEnabled()
+    ? [{ role: 'toggleDevTools', visible: false }, ...devToolsF12Shortcut] : []
   const refreshApplicationMenu = (): void => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'win32'
       ? windowsDevToolsShortcuts : [{
         label: darwin ? app.name : currentDesktopLocale().messages.application,
-        submenu: [...applicationItems(), devToolsF12Shortcut],
+        submenu: [...applicationItems(), ...devToolsF12Shortcut],
       }, ...platformMenus()]))
     tray?.relabel()
   }

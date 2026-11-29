@@ -6,10 +6,14 @@
  */
 
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
+import { isLoopbackHostname } from './site.ts'
+import { terminalSafe } from './text.ts'
 import type { ZeroboundsAccount } from './types.ts'
 
 /** Default public endpoint. */
 export const DEFAULT_BASE_URL = 'https://chat.zerobounds.org/api/v1'
+
+export { isLoopbackHostname, isSitePage } from './site.ts'
 
 /** The `error` object of a Zerobounds error response. */
 export interface ZeroboundsErrorBody {
@@ -73,7 +77,11 @@ export async function apiErrorOf(response: Response): Promise<ZeroboundsApiError
   try {
     const parsed: unknown = JSON.parse(text)
     const error = typeof parsed === 'object' && parsed !== null ? (parsed as { error?: unknown }).error : undefined
-    if (typeof error === 'object' && error !== null) body = error as ZeroboundsErrorBody
+    if (typeof error === 'object' && error !== null) {
+      body = error as ZeroboundsErrorBody
+      // The message is printed to terminals and shown in the UI.
+      if (typeof body.message === 'string') body = { ...body, message: terminalSafe(body.message) }
+    }
   } catch (_nonJsonError) {
     // A proxy or gateway page; the HTTP status classifies it.
   }
@@ -97,15 +105,56 @@ export class ZeroboundsNoKeyError extends Error {
 }
 
 /**
- * Normalize a base URL: trim and drop trailing slashes.
+ * Normalize a base URL: trim and drop trailing slashes. The key travels with
+ * every request, so only `https:` is accepted, and plain `http:` only for a
+ * loopback host (the local mock).
  * @param url - configured URL.
  * @returns the root used to join endpoint paths.
+ * @throws when the URL is not `https:`, or `http:` to a host other than loopback, or carries credentials.
  */
 export function normalizeBaseURL(url: string): string {
   const trimmed = url.trim().replace(/\/+$/u, '')
   const parsed = new URL(trimmed)
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error(`Zerobounds base URL must be http(s): ${trimmed}`)
-  return trimmed
+  if (parsed.username !== '' || parsed.password !== '') throw new Error('The Zerobounds base URL must not contain a user name or password')
+  if (parsed.protocol === 'https:') return trimmed
+  if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) return trimmed
+  throw new Error(`The Zerobounds base URL must use https: (plain http: only for 127.0.0.1 or localhost): ${parsed.origin}`)
+}
+
+/**
+ * The credential reference that records which origin issued the stored key.
+ * @param keyRef - the key's reference, e.g. `ZEROBOUNDS_API_KEY`.
+ * @returns e.g. `ZEROBOUNDS_API_KEY_ORIGIN`.
+ */
+export function keyOriginRef(keyRef: string): string {
+  return `${keyRef}_ORIGIN`
+}
+
+/** A stored key bound to one origin was about to be sent to another; nothing was sent. */
+export class ZeroboundsKeyOriginError extends Error {
+  /**
+   * @param keyOrigin - the origin the key was issued by.
+   * @param requested - the origin of the configured base URL.
+   */
+  constructor(readonly keyOrigin: string, readonly requested: string) {
+    super(`The stored Zerobounds API key was not sent to ${new URL(requested).host}: this key belongs to ${new URL(keyOrigin).host}. `
+      + `Sign in again for ${new URL(requested).host} (zb login), or unset ZEROBOUNDS_BASE_URL to use ${new URL(keyOrigin).host}.`)
+    this.name = 'ZeroboundsKeyOriginError'
+  }
+}
+
+/**
+ * Refuse to send a stored key anywhere but the origin that issued it. A key
+ * stored before origins were recorded belongs to the default site.
+ * @param boundOrigin - the recorded origin, or undefined when none is recorded.
+ * @param baseURL - the normalized API root the request goes to.
+ * @throws {ZeroboundsKeyOriginError} when the origins differ.
+ */
+export function assertKeyOrigin(boundOrigin: string | undefined, baseURL: string): void {
+  const requested = new URL(baseURL).origin
+  let owner: string
+  try { owner = new URL(boundOrigin === undefined || boundOrigin.trim() === '' ? DEFAULT_BASE_URL : boundOrigin.trim()).origin } catch (_invalid) { owner = 'null' }
+  if (owner !== requested) throw new ZeroboundsKeyOriginError(owner === 'null' ? new URL(DEFAULT_BASE_URL).origin : owner, requested)
 }
 
 /**
@@ -258,11 +307,11 @@ export async function fetchAccount(connection: ZeroboundsConnection, signal?: Ab
   const key = record(me?.key)
   const email = text(me?.email)
   if (me === null || key === null || email === null) return null
-  const name = text(me.name)?.trim() ?? ''
+  const name = terminalSafe(text(me.name) ?? '').trim()
   return {
     name: name.length > 0 ? name : null,
-    email,
-    key: { name: text(key.name) ?? '', prefix: text(key.prefix) ?? '', expiresAt: text(key.expires_at) },
+    email: terminalSafe(email),
+    key: { name: terminalSafe(text(key.name) ?? ''), prefix: terminalSafe(text(key.prefix) ?? ''), expiresAt: text(key.expires_at) },
   }
 }
 

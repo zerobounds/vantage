@@ -1,4 +1,5 @@
 /** Local Web document and authenticated HTTP forwarding for the application window. */
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 
@@ -8,6 +9,31 @@ const MIME: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon',
 }
 const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
+
+/**
+ * The application document's Content Security Policy, as `zb web` sends it: scripts from this origin or carrying the
+ * per-response nonce (the boot script and the Host's injected rows), no objects, no framing; `connect-src` adds the
+ * loopback Host the client streams from.
+ * @param nonce - this response's script nonce.
+ * @returns the header value.
+ */
+export function desktopDocumentPolicy(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https: http:",
+    "font-src 'self' data:",
+    "media-src 'self' data: blob:",
+    "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*",
+    "worker-src 'self' blob:",
+    "frame-src 'self' blob: https: http:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ')
+}
 
 /**
  * Read an application-owned static asset; the index waits for asynchronous Host injections.
@@ -28,10 +54,18 @@ export async function serveWebDocument(request: Request, root: string): Promise<
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Response(null, { status: 404 })
     throw error
   }
-  const content = pathname === '/' || pathname === '/index.html'
-    ? body.toString().replace('<head>', '<head>' + BOOT) : new Uint8Array(body)
+  const isIndex = pathname === '/' || pathname === '/index.html'
+  const nonce = randomBytes(18).toString('base64url')
+  const content = isIndex
+    ? body.toString().replace('<head>', '<head>' + BOOT).replace(/<script(?=[\s>])/giu, `<script nonce="${nonce}"`)
+    : new Uint8Array(body)
+  const type = MIME[extname(target)] ?? 'application/octet-stream'
   return new Response(request.method === 'HEAD' ? null : content, {
-    headers: { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' },
+    headers: {
+      'content-type': type,
+      ...isIndex ? { 'content-security-policy': desktopDocumentPolicy(nonce) } : {},
+      ...type.startsWith('text/html') ? { 'x-frame-options': 'DENY' } : {},
+    },
   })
 }
 
@@ -67,6 +101,74 @@ const WITHHELD_RESPONSE_HEADERS = [
   'transfer-encoding', 'connection', 'keep-alive', 'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization',
 ]
 
+/**
+ * Header carrying the per-launch application nonce on forwarded requests. The main process adds it in
+ * `webRequest.onBeforeSendHeaders` to requests the application document or its workers start
+ * ({@link isApplicationInitiated}), and {@link forwardWebRequest} requires it. The nonce never enters a
+ * renderer, so a frame with another origin in the same window (the interactive HTML preview, a sidebar
+ * page) cannot reach the Host even though Chromium gives `protocol.handle` no frame or Origin facts.
+ */
+export const APPLICATION_NONCE_HEADER = 'x-zb-desktop-nonce'
+
+/** The application document's origin. */
+const APPLICATION_ORIGIN = 'dsh-app://app'
+
+/**
+ * Create the per-launch nonce {@link APPLICATION_NONCE_HEADER} carries.
+ * @returns 32 random bytes as base64url.
+ */
+export function createApplicationNonce(): string {
+  return randomBytes(32).toString('base64url')
+}
+
+/** The `webRequest` facts that attribute one request to its initiator. */
+export interface RequestInitiator {
+  /** Browser-computed origin of the document or worker that started the request. */
+  readonly initiatorOrigin?: string
+  /** The requesting frame; absent for worker requests. */
+  readonly frame?: { readonly origin: string } | null
+}
+
+/**
+ * Whether the application document (or a worker it created) started a request. Chromium computes
+ * `initiatorOrigin` in the browser process, so an opaque sandboxed frame reports `null` and cannot claim
+ * the application origin; a frame request additionally needs a frame of the application origin.
+ * @param details - `webRequest` details of one request.
+ * @returns true only for requests the application itself started.
+ */
+export function isApplicationInitiated(details: RequestInitiator): boolean {
+  if (details.initiatorOrigin !== APPLICATION_ORIGIN) return false
+  if (details.frame === undefined || details.frame === null) return true
+  try {
+    return details.frame.origin === APPLICATION_ORIGIN
+  } catch (_detached) {
+    // A frame that navigated away or closed while its request was pending no longer answers.
+    return false
+  }
+}
+
+/**
+ * Request headers for one `dsh-app://app` request: the nonce for application requests, and no
+ * caller-supplied nonce header for any other.
+ * @param details - `webRequest` details, including the outgoing request headers.
+ * @param nonce - this launch's nonce.
+ * @returns headers to send.
+ */
+export function applicationRequestHeaders(
+  details: RequestInitiator & { readonly requestHeaders: Record<string, string> }, nonce: string,
+): Record<string, string> {
+  const headers = Object.fromEntries(Object.entries(details.requestHeaders)
+    .filter(([name]) => name.toLowerCase() !== APPLICATION_NONCE_HEADER))
+  return isApplicationInitiated(details) ? { ...headers, [APPLICATION_NONCE_HEADER]: nonce } : headers
+}
+
+function nonceMatches(actual: string | null, expected: string): boolean {
+  if (actual === null) return false
+  const actualBytes = Buffer.from(actual, 'utf8')
+  const expectedBytes = Buffer.from(expected, 'utf8')
+  return actualBytes.byteLength === expectedBytes.byteLength && timingSafeEqual(actualBytes, expectedBytes)
+}
+
 /** Host routes whose responses carry immutable cache headers keyed by a per-process revision. */
 const PLUGIN_BUNDLE_PATH = /^\/plugins\//u
 
@@ -77,18 +179,22 @@ const PLUGIN_BUNDLE_PATH = /^\/plugins\//u
  * no later launch can reuse.
  * @param request - Request from the application origin.
  * @param host - Owned Host URL.
+ * Requests without this launch's {@link APPLICATION_NONCE_HEADER} are refused with 403 before anything
+ * reaches the Host.
  * @param cookie - Desktop-private credential carried in the Cookie header for the owned Host.
+ * @param nonce - this launch's application nonce.
  * @returns Host response without connection-level headers.
  */
-export async function forwardWebRequest(request: Request, host: string, cookie: string): Promise<Response> {
+export async function forwardWebRequest(request: Request, host: string, cookie: string, nonce: string): Promise<Response> {
   const source = new URL(request.url)
   const origin = request.headers.get('origin')
-  if (origin !== null && origin !== 'dsh-app://app') return new Response(null, { status: 403 })
+  if (origin !== null && origin !== APPLICATION_ORIGIN) return new Response(null, { status: 403 })
+  if (!nonceMatches(request.headers.get(APPLICATION_NONCE_HEADER), nonce)) return new Response(null, { status: 403 })
   const target = new URL(host)
   target.pathname = source.pathname
   target.search = source.search
   const headers = new Headers(request.headers)
-  for (const name of ['host', 'origin', 'cookie', 'sec-fetch-site']) headers.delete(name)
+  for (const name of ['host', 'origin', 'cookie', 'sec-fetch-site', APPLICATION_NONCE_HEADER]) headers.delete(name)
   headers.set('cookie', cookie)
   const init = { method: request.method, headers, body: request.body, signal: request.signal, duplex: 'half', redirect: 'manual' as const }
   const response = await fetch(target, init)

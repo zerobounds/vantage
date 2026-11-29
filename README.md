@@ -74,8 +74,9 @@ Product names, the command and the releases repository are in `scripts/release/p
 - `zb login` opens chat.zerobounds.org in your browser; approve the request and the CLI receives a new API key named "Harness on <host>" (PKCE, loopback redirect to 127.0.0.1).
 - Over SSH, without a display, or with `zb login --device`, it prints a short code to enter at chat.zerobounds.org/connect and waits.
 - `zb login --key` pastes an existing key (input hidden; `--key-stdin` reads it from stdin). `ZEROBOUNDS_API_KEY` in the environment also works.
-- The key is stored as `ZEROBOUNDS_API_KEY` in `~/.zerobounds/.credentials.yaml` (mode 600) and is never printed. `zb logout` removes it; revoke the key itself on the API keys page.
-- `ZEROBOUNDS_BASE_URL` overrides `https://chat.zerobounds.org/api/v1`. `DSH_HOME` overrides `~/.zerobounds`.
+- The key is stored as `ZEROBOUNDS_API_KEY` in `~/.zerobounds/.credentials.yaml` (mode 600), with the origin that issued it as `ZEROBOUNDS_API_KEY_ORIGIN`, and is never printed. A stored key is only ever sent to that origin. `zb logout` (and **Sign out** in the Web UI and the desktop app) revokes a key made by sign-in on the server and removes it; a pasted key is only removed, so revoke it on the API keys page.
+- `ZEROBOUNDS_BASE_URL` overrides `https://chat.zerobounds.org/api/v1`; it must be `https:` (plain `http:` only for 127.0.0.1 or localhost) and may come from your shell or `~/.zerobounds/.env`, never from a project's `.env`. `DSH_HOME` overrides `~/.zerobounds`.
+- A project's `.env` may not set `ZEROBOUNDS_BASE_URL`, `ZEROBOUNDS_API_KEY`, or any `ZB_*`/`VANTAGE_*` variable; `zb` refuses to start and says so.
 - After a browser or device sign-in, `zb login` prints `Signed in as <name or email>.` and `zb usage` starts with the same line. Both come from `GET /me`, which answers only for keys made by sign-in; a pasted or environment key shows no account (the server answers 403 `sign_in_required`).
 - The Web UI and the desktop app show the signed-in account (name, email, **Sign out**) in the lower left of the sidebar. Sign out removes the stored key from this computer; in the desktop app it returns to the welcome window.
 
@@ -105,6 +106,23 @@ Artifacts land in `apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifa
 
 Run it with `./zerobounds-harness-<version>-linux-x86_64-unsigned.AppImage`. Where FUSE is unavailable (some containers), add `--appimage-extract-and-run`.
 
+The app always runs inside Chromium's sandbox, which needs unprivileged user namespaces (or, for the tar.gz build only, a setuid `chrome-sandbox` helper). Nothing adds `--no-sandbox` for you: where neither is available Chromium refuses to start, and the AppImage then explains the fix (on stderr, and in a dialog when `zenity` is installed). To fix it:
+
+- Ubuntu 24.04 and later restrict user namespaces with AppArmor. Allow them for the app's executable with a profile in `/etc/apparmor.d/zerobounds-harness`, then run `sudo apparmor_parser -r /etc/apparmor.d/zerobounds-harness`. The AppImage runs its executable from a `/tmp/.mount_*` directory; for the tar.gz build, use the path you extracted it to:
+  ```
+  abi <abi/4.0>,
+  include <tunables/global>
+  profile zerobounds-harness /{tmp/.mount_*,home/*/Applications/zerobounds-harness}/zerobounds-harness flags=(unconfined) {
+    userns,
+    include if exists <local/zerobounds-harness>
+  }
+  ```
+  Or turn the restriction off for every program: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+- Other distributions: enable user namespaces (`sudo sysctl -w kernel.unprivileged_userns_clone=1`, or a non-zero `user.max_user_namespaces`).
+- tar.gz installs where user namespaces stay off: make the helper next to the executable setuid root, `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`. The AppImage cannot use this, because its mount is `nosuid`. Where user namespaces work, leave `chrome-sandbox` as shipped.
+
+Passing `--no-sandbox` yourself still starts the app unsandboxed; don't, except to diagnose.
+
 To add it to the application menu, copy the AppImage and icon somewhere stable and write a `.desktop` entry:
 
 ```sh
@@ -127,11 +145,23 @@ On Linux the Host runs under the bundled standalone Node (the same version as El
 
 Development: `pnpm run dev:desktop` (build and launch) or `pnpm run start:desktop` (launch the last build).
 
+The packaged app has no developer tools (no menu item, no F12). Start it with `ZB_DESKTOP_DEVTOOLS=1` in the environment to turn them on for that run; development launches always have them.
+
 **Updates.** A build has updates only when it is packaged with `ZB_DESKTOP_UPDATE_URL=https://<update service>/`, `ZB_UPDATE_PUBLIC_KEYS=<release public keys>` and `ZB_UPDATE_TIMESTAMP_KEYS=<the service's timestamp key>` (plus the floor, which `release.mjs build` sets); they are sealed into the app, and a packaged app ignores those variables at launch. Without them (the default) the app never checks, and **Check for Updates…** says updates are off. With them, every check downloads the service's signed feed and verifies both its timestamp and its release signature against the pinned Ed25519 keys, refuses an expired feed and one older than the newest serial seen (on any channel) or the build's floor, picks a release by a random install id kept on this computer (staged rollouts), refuses downgrades unless the feed marks a signed rollback, checks electron-updater's metadata against the signed feed, and hashes the downloaded AppImage before it may be installed. Update requests send only `User-Agent: vantage-desktop/<version>`: electron-updater's per-install `x-user-staging-id` is replaced by the zero UUID (no `.updaterId` file is created) and `Accept-Language` is removed. A failed check drops any earlier target.
 
 **Hardening.** Packaged builds refuse to start with `--remote-debugging-port`/`--remote-debugging-pipe` or `--inspect*`/`--debug*` (test builds made with `ZB_DESKTOP_TEST_ALLOW_REMOTE_DEBUGGING=1`, which `release.mjs` refuses, allow remote debugging for the desktop update e2e). The Electron fuses turn off `NODE_OPTIONS`, Node's inspector arguments and extra `file:` privileges, load the app only from `app.asar`, and validate the ASAR's embedded integrity on macOS and Windows (Electron has no Linux support for it). `runAsNode` stays on, because the Host runs Electron in Node mode on macOS and Windows and the bundled `zb` launcher does too; on Linux the Host runs under the bundled standalone Node. The Host is started without `NODE_OPTIONS` (so commands it runs do not get yours either). install.sh installs the AppImage as `~/.local/share/vantage/desktop/vantage.AppImage`, a name without a version, which electron-updater replaces in place, so the desktop entry keeps working across updates. The service is in `~/Documents/Updater` (its README describes the formats); `apps/desktop/src/update-verification.ts` is the gate. The beta channel is the desktop's development (`nightly`) setting.
 
 The Windows and macOS configurations are branded too (`org.zerobounds.harness`, Z icons), but they are not built or tested here.
+
+## Sandbox and safety defaults
+
+In the default `workspace-write` mode:
+
+- Commands run without network access (bubblewrap's own network namespace, Seatbelt's IP denial on macOS); a command that needs the network asks to run once with `danger-full-access`, which shows an approval prompt. Set `network: host` on the `sandbox-local` row to keep the host network. The Landlock fallback (Linux without bubblewrap) cannot cut the network.
+- Commands and the file tools cannot read `~/.zerobounds/.credentials.yaml` or `~/.zerobounds/.env`, and the read and grep tools never return any `.credentials.yaml`. Tool results have stored credentials and `zbt_…` keys replaced with `[redacted credential]` before they are logged, shown or sent to the model.
+- `.git/hooks`, `.git/config`, the workspace's `.env*` files, `.dsh`, `.agents/skills` and `AGENTS.md`/`CLAUDE.md` are read-only to commands and the file tools; changing them takes the same approval. (The Landlock fallback protects only through the file tools.)
+- `web_fetch` reaches public addresses only (no loopback, private, link-local or metadata addresses); `allowPrivateAddresses: true` on the `web-fetch-http` row restores intranet fetches.
+- `zb web` login links work once and for 15 minutes; open the printed link again in a browser that already signed in, or restart `zb web` for a new one. Browser sessions last as long as the `zb web` process.
 
 ## Privacy
 

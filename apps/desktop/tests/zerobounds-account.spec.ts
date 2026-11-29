@@ -2,7 +2,9 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { zeroboundsAccountBackend, ZEROBOUNDS_KEY_REF, type HostInvoke, type ZeroboundsAccountView } from '../src/zerobounds-account.ts'
+import {
+  isTrustedSignInUrl, zeroboundsAccountBackend, ZEROBOUNDS_KEY_ORIGIN_REF, ZEROBOUNDS_KEY_REF, type HostInvoke, type ZeroboundsAccountView,
+} from '../src/zerobounds-account.ts'
 
 const KEY = 'zbt_desktop_signin_key'
 const mocks: ChildProcess[] = []
@@ -31,6 +33,12 @@ function host() {
     if (method === 'describe') return Object.fromEntries((args.refs as string[]).map(ref => [ref, { configured: keys.has(ref), writable: true }]))
     if (method === 'set') { keys.set(args.ref as string, args.value as string); return undefined }
     if (method === 'unset') { keys.delete(args.ref as string); return undefined }
+    if (namespace === 'zerobounds' && method === 'signOut') {
+      // The Host's sign-out revokes the key on the server, then removes the key and its origin.
+      const removed = keys.delete(ZEROBOUNDS_KEY_REF)
+      keys.delete(ZEROBOUNDS_KEY_ORIGIN_REF)
+      return { removed, stillConfigured: false, revocation: 'revoked', message: null }
+    }
     throw new Error(`unexpected ${namespace}/${method}`)
   }
   return { keys, calls, invoke }
@@ -73,6 +81,7 @@ describe('desktop Zerobounds sign-in', () => {
       expect(done.status).toBe('credential-stored')
       const issued = credentials.keys.get(ZEROBOUNDS_KEY_REF)
       expect(issued).toMatch(/^zbt_signin_/u)
+      expect(credentials.keys.get(ZEROBOUNDS_KEY_ORIGIN_REF)).toBe(new URL(mock.base).origin)
       expect(opened).toHaveLength(1)
       expect(new URL(opened[0]!).origin).toBe(new URL(mock.root).origin)
       // No state handed to the renderer ever carries the key.
@@ -150,8 +159,67 @@ describe('desktop Zerobounds sign-in', () => {
       credentials.keys.delete(ZEROBOUNDS_KEY_REF)
       await waitFor(states, state => state.status === 'signed-out')
       credentials.keys.set(ZEROBOUNDS_KEY_REF, KEY)
+      credentials.keys.set(ZEROBOUNDS_KEY_ORIGIN_REF, new URL(mock.base).origin)
       expect((await backend.signOut({} as never)).status).toBe('signed-out')
-      expect(credentials.calls).toContain('credentials/unset')
+      // Sign-out goes through the Host, which revokes the key before removing it and its origin.
+      expect(credentials.calls).toContain('zerobounds/signOut')
+      expect(credentials.calls).not.toContain('credentials/unset')
+      expect(credentials.keys.size).toBe(0)
     } finally { stop() }
   })
+
+  it('still removes the key and its origin when the Host cannot sign out', async () => {
+    const credentials = host()
+    credentials.keys.set(ZEROBOUNDS_KEY_REF, KEY)
+    credentials.keys.set(ZEROBOUNDS_KEY_ORIGIN_REF, new URL(mock.base).origin)
+    const invoke: HostInvoke = async (request) => {
+      if (request.namespace === 'zerobounds') throw new Error('desktop welcome: Web RPC failed')
+      return credentials.invoke(request)
+    }
+    const backend = zeroboundsAccountBackend(invoke, { baseURL: () => mock.base, userAgent: 'test', openExternal: async () => {} })
+    const stop = backend.watch(() => {}, () => {}, () => {})
+    try {
+      expect((await backend.signOut({} as never)).status).toBe('signed-out')
+      expect(credentials.keys.size).toBe(0)
+    } finally { stop() }
+  })
+
+  it('refuses a sign-in address outside the API site and shows nothing from it', async () => {
+    for (const uri of [
+      'javascript://chat.zerobounds.org/connect?%0aalert(1)', 'https://evil.example/connect', 'file:///etc/passwd',
+      'http://evil.example/connect', 'data:text/html,x',
+    ]) {
+      const credentials = host()
+      const backend = zeroboundsAccountBackend(credentials.invoke, {
+        baseURL: () => mock.base, userAgent: 'test', pollMs: 50, openExternal: async () => {},
+        browserLogin: async () => undefined,
+        deviceLogin: async (_base, io) => {
+          io.showDeviceCode?.('WXYZ-1234', uri)
+          return new Promise(() => {})
+        },
+      })
+      const states: ZeroboundsAccountView[] = []
+      const stop = backend.watch((state) => { states.push(state) }, () => {}, () => {})
+      try {
+        await backend.start({} as never)
+        const failed = await waitFor(states, state => state.attempt?.phase === 'failed')
+        expect(failed.attempt?.errorCode).toBe('protocol')
+        expect(JSON.stringify(states)).not.toContain(uri)
+        expect(JSON.stringify(states)).not.toContain('WXYZ-1234')
+      } finally { stop() }
+    }
+  })
+})
+
+it('trusts only https addresses on the API origin, or http on a loopback API', () => {
+  expect(isTrustedSignInUrl('https://chat.zerobounds.org/connect', 'https://chat.zerobounds.org/api/v1')).toBe(true)
+  expect(isTrustedSignInUrl('http://chat.zerobounds.org/connect', 'https://chat.zerobounds.org/api/v1')).toBe(false)
+  expect(isTrustedSignInUrl('https://chat.zerobounds.org.evil.example/connect', 'https://chat.zerobounds.org/api/v1')).toBe(false)
+  expect(isTrustedSignInUrl('https://user@chat.zerobounds.org/connect', 'https://chat.zerobounds.org/api/v1')).toBe(false)
+  expect(isTrustedSignInUrl('javascript://chat.zerobounds.org/%0aalert(1)', 'https://chat.zerobounds.org/api/v1')).toBe(false)
+  expect(isTrustedSignInUrl('http://127.0.0.1:4319/connect', 'http://127.0.0.1:4319/api/v1')).toBe(true)
+  expect(isTrustedSignInUrl('http://[::1]:4319/connect', 'http://[::1]:4319/api/v1')).toBe(true)
+  expect(isTrustedSignInUrl('http://127.0.0.1:4320/connect', 'http://127.0.0.1:4319/api/v1')).toBe(false)
+  expect(isTrustedSignInUrl('http://example.test/connect', 'http://example.test/api/v1')).toBe(false)
+  expect(isTrustedSignInUrl('not a url', 'https://chat.zerobounds.org/api/v1')).toBe(false)
 })

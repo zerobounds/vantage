@@ -26,6 +26,10 @@
  *   GET /connect/<token>?decision=approve|deny   stands in for the approval page: 302 to the loopback callback
  *   POST /__mock/device {user_code, decision}      approves or denies a device sign-in
  *   GET /connect/done                              the page the callback redirects to
+ *   DELETE /api/v1/auth/key (Bearer)               revokes the request's key: 200 for a signed-in key, 403 sign_in_required for
+ *                                                  the pasted key, 401 for an unknown one. Signing in again from the same
+ *                                                  computer name revokes that name's earlier signed-in key, as the server does.
+ *   GET /__mock/revoked                            how many keys DELETE /auth/key and re-sign-in revoked since the last reset
  *   ZB_MOCK_LOGIN_INTERVAL (seconds, default 5) and ZB_MOCK_LOGIN_TTL (seconds, default 600) tune the flow.
  */
 import { createServer } from 'node:http'
@@ -58,6 +62,8 @@ function freshState() {
     sessionResets: new Date(now + 4 * 60 * 60_000).toISOString(),
     weeklyStarted: new Date(now - 2 * 86_400_000).toISOString(),
     weeklyResets: new Date(now + 5 * 86_400_000).toISOString(),
+    // Signed-in keys revoked since the last reset, by DELETE /auth/key and by a later sign-in from the same computer name.
+    revoked: { byRequest: 0, bySignIn: 0 },
     logins: [], tooManyKeys: false, meName: 'Mock User', meEmail: 'mock.user@example.com',
     sessions: new Map(), rateHits: 0, capacityHits: 0, messageSeq: 4100, requests: [], resets: [{ id: 12, granted_at: new Date(now - 86_400_000).toISOString(), used_at: null }],
   }
@@ -118,8 +124,12 @@ function authorized(req) {
 }
 
 function issueKey(clientName) {
+  const name = `Harness on ${clientName}`
+  for (const [key, info] of issuedKeys) {
+    if (info.name === name) { issuedKeys.delete(key); state.revoked.bySignIn += 1 }
+  }
   const apiKey = `zbt_signin_${randomBytes(18).toString('base64url')}`
-  const issued = { name: `Harness on ${clientName}`, prefix: apiKey.slice(0, 12), expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString() }
+  const issued = { name, prefix: apiKey.slice(0, 12), expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString() }
   issuedKeys.set(apiKey, issued)
   return { object: 'api_key', api_key: apiKey, ...issued }
 }
@@ -425,6 +435,7 @@ const server = createServer(async (req, res) => {
       if (body?.decision === 'expire') { login.expiresAt = 0; return json(res, 200, { ok: true }) }
       return json(res, decide(login, body?.decision !== 'deny') ? 200 : 409, { ok: true })
     }
+    if (path === '/__mock/revoked') return json(res, 200, state.revoked)
     if (path === '/__mock/logins') return json(res, 200, { logins: state.logins.map(({ kind, clientName, port, status, polls }) => ({ kind, clientName, port, status, polls })) })
     if (path === '/connect/done' || path.startsWith('/connect/')) return connectPage(res, path, url)
     if (path === '/api/v1/auth/start' && req.method === 'POST') return authStart(req, res, `http://${req.headers.host}`)
@@ -436,6 +447,16 @@ const server = createServer(async (req, res) => {
     const route = `${req.method} ${path.slice('/api/v1'.length)}`
     switch (route) {
       case 'GET /me': record(req, null); return me(req, res)
+      case 'DELETE /auth/key': {
+        record(req, null)
+        const key = requestKey(req)
+        if (!issuedKeys.has(key)) {
+          return error(res, 403, 'This key was pasted, so it can only be revoked on the API keys page.', { code: 'sign_in_required' })
+        }
+        issuedKeys.delete(key)
+        state.revoked.byRequest += 1
+        return json(res, 200, { object: 'api_key', revoked: true })
+      }
       case 'GET /models': return json(res, 200, { object: 'list', data: MODELS })
       case 'GET /usage': return json(res, 200, usageBody())
       case 'GET /usage/resets': return json(res, 200, { object: 'list', data: state.resets.filter(r => !r.used_at).map(r => ({ ...r, object: 'usage.reset_credit' })), used: state.resets.filter(r => r.used_at).map(r => ({ ...r, object: 'usage.reset_credit' })) })

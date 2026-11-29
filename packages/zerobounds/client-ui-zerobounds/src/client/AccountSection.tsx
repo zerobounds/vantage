@@ -22,6 +22,8 @@ export interface AccountSectionProps {
   useZbAccountKnown: SnapshotSelectorHook<boolean>
   useZbSignIn: SnapshotSelectorHook<ZeroboundsSignInView | null>
   useZbPageBlocked: SnapshotSelectorHook<boolean>
+  /** What the last sign-out said about the key, shown on the signed-out page. */
+  useZbSignOutNote: SnapshotSelectorHook<string | null>
   /** Opens a link in a new tab, or the system browser on Desktop. */
   openLink: (url: string) => void
 }
@@ -32,11 +34,12 @@ export interface AccountSectionProps {
  * @returns the page.
  */
 export function AccountSection(props: AccountSectionProps) {
-  const { zb, useZbUsage, useZbAccount, useZbAccountKnown, useZbSignIn, useZbPageBlocked, openLink } = props
+  const { zb, useZbUsage, useZbAccount, useZbAccountKnown, useZbSignIn, useZbPageBlocked, useZbSignOutNote, openLink } = props
   const usage = useZbUsage(value => value)
   const account = useZbAccount(value => value)
   const accountKnown = useZbAccountKnown(value => value)
   const signIn = useZbSignIn(value => value)
+  const signOutNote = useZbSignOutNote(value => value)
   const [confirming, setConfirming] = useState(false)
   const [resetBusy, setResetBusy] = useState(false)
   const [resetNote, setResetNote] = useState<{ ok: boolean; text: string } | null>(null)
@@ -63,7 +66,10 @@ export function AccountSection(props: AccountSectionProps) {
   const panel = <SignInPanel variant="section" zb={zb} useZbSignIn={useZbSignIn} useZbPageBlocked={useZbPageBlocked} useZbUsage={useZbUsage} />
   if (!usage.configured) {
     return (
-      <div className={css.page} ref={page} data-zerobounds-account-page="signed-out">{panel}</div>
+      <div className={css.page} ref={page} data-zerobounds-account-page="signed-out">
+        {signOutNote !== null && <p className={css.hint} role="status" data-zerobounds-sign-out-note="">{signOutNote}</p>}
+        {panel}
+      </div>
     )
   }
 
@@ -152,7 +158,9 @@ export function AccountSection(props: AccountSectionProps) {
         <div className={css.row}>
           <div className={css.rowText}>
             <p className={css.rowTitle}>Sign out</p>
-            <p className={css.rowHint}>Removes the key from this computer. It keeps working until you revoke it on the API keys page.</p>
+            <p className={css.rowHint}>
+              Revokes the key and removes it from this computer. A key you added yourself is only removed; revoke it on the API keys page.
+            </p>
           </div>
           <Button
             variant="outline" size="sm" className={css.action} disabled={signingOut} data-zerobounds-sign-out=""

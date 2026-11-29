@@ -16,7 +16,7 @@
  * @module @deepseek-ai/dsh-host-frontend-static
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -41,6 +41,37 @@ export const Config: z<Config> = z.object({
 })
 
 const HTML_MIME = 'text/html; charset=utf-8'
+
+/**
+ * The application document's Content Security Policy. Scripts run only from
+ * this origin or carry the per-response nonce (the Host's injected rows); no
+ * plugin, object or remote script loads, the page cannot be framed, and
+ * `<base>` may only name this origin (the served `<base href="./">`). Styles
+ * stay inline-capable for the UI libraries that insert `<style>` elements.
+ * Frames admit `blob:` (the HTML preview) and web pages (the sidebar browser).
+ * @param nonce - this response's script nonce.
+ * @returns the header value.
+ */
+export function applicationDocumentPolicy(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https: http:",
+    "font-src 'self' data:",
+    "media-src 'self' data: blob:",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "frame-src 'self' blob: https: http:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ')
+}
+
+/** Headers every HTML document carries: no framing by any origin (clickjacking). */
+const NO_FRAMING = { 'x-frame-options': 'DENY' } as const
 
 const MIME: Record<string, string> = {
   '.html': HTML_MIME,
@@ -103,14 +134,20 @@ async function serveStatic(
     if (renderIndex !== undefined) {
       const html = await readFile(distIndex, 'utf8')
       request.signal.throwIfAborted()
-      body = renderIndex(html)
-      headers = { 'content-type': HTML_MIME }
+      const nonce = randomBytes(18).toString('base64url')
+      // Every script element of the served document, the Host's injected rows included, carries the nonce.
+      body = renderIndex(html).replace(/<script(?=[\s>])/giu, `<script nonce="${nonce}"`)
+      headers = { 'content-type': HTML_MIME, 'content-security-policy': applicationDocumentPolicy(nonce), ...NO_FRAMING }
     } else {
       body = await readFile(target)
       // Weak: gzip changes the transferred bytes.
       const cache = { 'cache-control': 'no-cache', etag: `W/"${createHash('sha1').update(body).digest('base64url')}"` }
       if (request.headers.get('if-none-match') === cache.etag) return new Response(null, { status: 304, headers: cache })
-      headers = { 'content-type': MIME[extname(target)] ?? 'application/octet-stream', ...cache }
+      const type = MIME[extname(target)] ?? 'application/octet-stream'
+      headers = {
+        'content-type': type, ...cache,
+        ...type === HTML_MIME ? { 'content-security-policy': "frame-ancestors 'none'", ...NO_FRAMING } : {},
+      }
     }
   } catch (error) {
     // Only absent or non-file targets are 404; other filesystem failures reach

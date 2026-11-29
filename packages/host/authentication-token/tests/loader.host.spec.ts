@@ -118,7 +118,8 @@ it('serves token exchanges through WebServer and keeps token-owned Peers outside
   await ctx.plugin(Token, { cookieMaxAgeDays: 30 }).await()
   const reloaded = await BrowserAuth.create(ctx[Context.root], ctx.credentials, 30)
   const restarted = new URL(reloaded.authenticatedUrl(origin))
-  expect(restarted.searchParams.get('token')).toBe(originalToken)
+  // Every login URL carries its own single-use token.
+  expect(restarted.searchParams.get('token')).not.toBe(originalToken)
   const resumed = ctx.connection.authentication.authenticate({ headers })
   if ('rejection' in resumed) throw new Error('existing Cookie did not survive provider reload')
   expect(resumed.peer).not.toBe(admission.peer)

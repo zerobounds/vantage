@@ -37,7 +37,10 @@ export class RecordCredentials extends CredentialProvider {
     return this.record
   }
 
+  deletes = 0
+
   override deleteRecord(): Promise<void> {
+    this.deletes += 1
     this.record = undefined
     return Promise.resolve()
   }

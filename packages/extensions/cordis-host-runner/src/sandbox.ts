@@ -4,7 +4,9 @@
  * a bare vm context lacks, and callable traps over the Node APIs the sandbox deliberately
  * withholds. Traps steer filesystem, network, process, and timer work to `ctx.fs`, `ctx.web`,
  * `ctx.bash`, and Cordis timers. This keeps cooperative packages inspectable and disposable but
- * is not containment: host-realm helper functions remain an escape route.
+ * is not containment: host-realm helper functions remain an escape route to the unconfined Host
+ * process. No model-facing tool reaches this today; a caller that lets a model define or run a
+ * package must ask for approval first (`ctx.approval`, as a `danger-full-access` escalation does).
  *
  * The browser half never reaches this module — it is evaluated by the client-side runner in a
  * closure, with its own facade.

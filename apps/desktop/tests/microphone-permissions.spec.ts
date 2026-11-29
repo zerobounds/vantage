@@ -1,4 +1,4 @@
-/** Desktop media permissions exclude external pages, subframes and camera requests. */
+/** Desktop web permissions: an explicit list, held only by the primary application frame. */
 import type { Session, WebContents } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 import { installMicrophonePermissions } from '../src/microphone-permissions.ts'
@@ -59,6 +59,27 @@ it('requests macOS microphone access and reports operating-system rejection', as
   }
   f.request(f.primary, 'clipboard-sanitized-write', done, details)
   expect(done).toHaveBeenLastCalledWith(true)
+})
+it('denies every permission outside the list, and listed ones to other frames, windows and origins', async () => {
+  const f = fixture('linux'), done = vi.fn()
+  const main = { isMainFrame: true, requestingUrl: 'dsh-app://app/' }
+  for (const permission of ['openExternal', 'notifications', 'geolocation', 'fullscreen', 'pointerLock', 'midiSysex', 'clipboard-read', 'unknown'] as const) {
+    f.request(f.primary, permission, done, main)
+    expect(done).toHaveBeenLastCalledWith(false)
+    expect(f.check(f.primary, permission, 'dsh-app://app', { isMainFrame: true })).toBe(false)
+  }
+  for (const [contents, details] of [
+    [f.primary, { ...main, isMainFrame: false }],
+    [f.primary, { ...main, requestingUrl: 'blob:null/preview' }],
+    [f.primary, { ...main, requestingUrl: 'dsh-app://shell/welcome.html' }],
+    [{} as WebContents, main],
+  ] as const) {
+    f.request(contents, 'clipboard-sanitized-write', done, details)
+    expect(done).toHaveBeenLastCalledWith(false)
+  }
+  expect(f.check(f.primary, 'clipboard-sanitized-write', 'https://page.example', { isMainFrame: true })).toBe(false)
+  expect(f.check(f.primary, 'clipboard-sanitized-write', 'dsh-app://app', { isMainFrame: false })).toBe(false)
+  expect(f.check(null, 'clipboard-sanitized-write', 'dsh-app://app', { isMainFrame: true })).toBe(false)
 })
 it.each(['win32', 'linux'] as const)('leaves system authorization to Chromium on %s', (platform) => {
   const f = fixture(platform), done = vi.fn()

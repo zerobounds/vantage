@@ -1124,6 +1124,17 @@ describe('renderResult', () => {
     stderr: { text: '', truncated: false },
   }
 
+  it('says a confined command has no network, and how to ask for it', () => {
+    const offline = { ...base, exitCode: 6, stderr: { text: 'curl: (6) Could not resolve host: example.com\n', truncated: false } }
+    expect(renderResult({ ...offline, sandbox: { mode: 'workspace-write', denied: false } }, ['workspace-write', 'danger-full-access'])).toBe([
+      '[stderr]', 'curl: (6) Could not resolve host: example.com', '[sandbox: no network access under workspace-write mode]',
+      '[sandbox: if this command needs the network, retry it once with sandbox_permissions "danger-full-access" + justification; the approval prompt asks the user]',
+      '[exit code: 6]',
+    ].join('\n'))
+    expect(renderResult({ ...offline, sandbox: { mode: 'danger-full-access', denied: false } }, ['workspace-write', 'danger-full-access']))
+      .not.toContain('no network access')
+  })
+
   it('renders stderr-only output without a stdout prefix', () => {
     expect(renderResult({ ...base, stderr: { text: 'err\n', truncated: false } }))
       .toBe('[stderr]\nerr\n')

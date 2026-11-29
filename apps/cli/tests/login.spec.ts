@@ -13,7 +13,7 @@ async function startMock(env: Record<string, string>): Promise<{ base: string; r
   })
   mocks.push(child)
   const base = await new Promise<string>((resolve) => {
-    child.stdout!.on('data', (data: Buffer) => { const m = /listening on (\S+)/u.exec(String(data)); if (m) resolve(m[1]!) })
+    child.stdout!.on('data', (data: Buffer) => { const m = /listening on (\S+)/u.exec(String(data)); if (m) resolve(m[1] ?? '') })
   })
   return { base, root: base.replace('/api/v1', '') }
 }
@@ -115,7 +115,8 @@ describe('zb login flows against the mock', () => {
       await post(strict.root, '/__mock/device', { user_code: code, decision: 'approve' })
     }, 0.05)
     // The first poll is pending, the next is too soon; the client must back off before succeeding.
-    const key = await deviceLogin(strict.base, { ...out.hooks, sleep: async (ms) => { out.sleeps.push(ms); await new Promise(r => setTimeout(r, out.sleeps.length >= 3 ? 1100 : 20)) } })
+    const sleep = async (ms: number) => { out.sleeps.push(ms); await new Promise(r => setTimeout(r, out.sleeps.length >= 3 ? 1100 : 20)) }
+    const key = await deviceLogin(strict.base, { ...out.hooks, sleep })
     expect(key.apiKey).toMatch(/^zbt_signin_/u)
     expect(out.sleeps.slice(0, 3)).toEqual([2000, 2000, 7000])
   })
@@ -134,12 +135,59 @@ describe('zb login flows against the mock', () => {
   })
 })
 
+describe('a hostile sign-in service', () => {
+  /** Answers /auth/start like the audit's evil-api.mjs: a device flow whose page address runs script. */
+  async function hostile(start: Record<string, unknown>): Promise<{ base: string; close: () => void }> {
+    const { createServer } = await import('node:http')
+    const server = createServer((req, res) => {
+      res.writeHead(req.url?.endsWith('/auth/start') ? 200 : 400, { 'content-type': 'application/json' })
+      const pending = { error: { code: 'authorization_pending', message: '\u001b]8;;x\u0007pending' } }
+      res.end(JSON.stringify(req.url?.endsWith('/auth/start') ? start : pending))
+    })
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+    const address = server.address() as { port: number }
+    return { base: `http://127.0.0.1:${address.port}/api/v1`, close: () => { server.close() } }
+  }
+
+  it.each([
+    ['a javascript: page', 'javascript://chat.zerobounds.org/connect?%0afetch(1)'],
+    ['another site', 'https://chat.zerobounds.org.evil.example/connect'],
+  ])('refuses to show %s as the verification address', async (_case, uri) => {
+    const evil = await hostile({ method: 'device', device_code: 'dc', user_code: 'WXYZ-1234', verification_uri: uri, expires_in: 600, interval: 1 })
+    const full = io(evil.base)
+    let shown = false
+    const error = await deviceLogin(evil.base, { ...full.hooks, showDeviceCode: () => { shown = true } }).catch((e: unknown) => e)
+    evil.close()
+    expect(error).toBeInstanceOf(LoginError)
+    expect((error as Error).message).toMatch(/unexpected sign-in address/u)
+    expect(shown).toBe(false)
+    expect(full.lines.join('\n')).not.toContain('javascript:')
+  })
+
+  it('caps a huge expires_in instead of timing out at once', async () => {
+    let origin = ''
+    const evil = await hostile({ method: 'browser', get authorize_url() { return `${origin}/connect/x` }, expires_in: 1e12 })
+    origin = new URL(evil.base).origin
+    const controller = new AbortController()
+    const full = io(evil.base)
+    const login = browserLogin(evil.base, { ...full.hooks, signal: controller.signal, openBrowser: async () => true })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    controller.abort()
+    const error = await login.catch((e: unknown) => e)
+    evil.close()
+    // Uncapped, the timer overflows and fires at once with "Timed out".
+    expect((error as Error).name).toBe('LoginCancelledError')
+  })
+})
+
 describe('choosing the sign-in flow', () => {
   it('uses the device flow over SSH and without a display, the browser flow when forced', async () => {
     const { canOpenBrowser } = await import('../src/login.ts')
     expect(canOpenBrowser({ SSH_CONNECTION: '10.0.0.1 22 10.0.0.2 5000', DISPLAY: ':0' })).toBe(false)
     expect(canOpenBrowser({ SSH_TTY: '/dev/pts/1' })).toBe(false)
     if (process.platform === 'linux') expect(canOpenBrowser({})).toBe(false)
-    expect(canOpenBrowser({ ZB_BROWSER: '/usr/bin/true', SSH_TTY: '/dev/pts/1' })).toBe(true)
+    expect(canOpenBrowser({ ZB_BROWSER: '/usr/bin/true', SSH_TTY: '/dev/pts/1', NODE_ENV: 'test' })).toBe(true)
+    // The browser stand-in is a test hook: outside a test run no variable picks the program that opens the page.
+    expect(canOpenBrowser({ ZB_BROWSER: '/usr/bin/true', SSH_TTY: '/dev/pts/1' })).toBe(false)
   })
 })
