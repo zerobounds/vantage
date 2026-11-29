@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ritmo do agente",
+    "description": "Pede a um agente de execução longa que pare e resuma o que encontrou, limita quanto ele lê antes disso e evita que as descobertas dos subagentes se percam."
+  }
+}

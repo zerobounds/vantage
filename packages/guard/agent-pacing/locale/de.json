@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tempo des Agenten",
+    "description": "Fordert einen lange laufenden Agenten auf, innezuhalten und seine Funde zusammenzufassen, begrenzt den vorherigen Leseumfang und verhindert, dass Funde von Subagenten verloren gehen."
+  }
+}
