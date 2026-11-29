@@ -12,9 +12,11 @@
  *       --keys <dir with release-signing.key/.pub> --tls <dir with ca.pem, server.pem, server.key> \
  *       --updater ~/Documents/Updater --work /tmp/upd-e2e/desktop
  *
- * The release dirs are `scripts/release/release.mjs --dry-run` outputs of two builds that seal
- * ZB_DESKTOP_UPDATE_URL=https://127.0.0.1:8443/ and the test public key. The test CA is trusted only
- * inside the throwaway HOME's NSS database; the signing key is a throwaway test key.
+ * The release dirs are `scripts/release/release.mjs build` + `sign` outputs of two builds that seal
+ * ZB_DESKTOP_UPDATE_URL=https://127.0.0.1:8443/, the test release and timestamp public keys (ZB_UPDATE_PUBLIC_KEYS,
+ * ZB_UPDATE_TIMESTAMP_KEYS) and ZB_DESKTOP_TEST_ALLOW_REMOTE_DEBUGGING=1 (test builds only: packaged builds
+ * otherwise quit on --remote-debugging-port, which this driver needs). --keys holds release-signing.key/.pub and
+ * timestamp.key/.pub. The test CA is trusted only inside the throwaway HOME's NSS database; the keys are throwaway.
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -50,6 +52,7 @@ const sha256 = file => new Promise((done, fail) => {
   const hash = createHash('sha256'); createReadStream(file).on('data', c => hash.update(c)).on('end', () => done(hash.digest('hex'))).on('error', fail)
 })
 const publicKey = readFileSync(join(values.keys, 'release-signing.pub'), 'utf8').trim()
+const timestampKey = readFileSync(join(values.keys, 'timestamp.pub'), 'utf8').trim()
 const tls = file => join(values.tls, file)
 
 // ---- fake GitHub release folders (symlinks to the release outputs) ---------------------------
@@ -65,7 +68,8 @@ let stack
 const stackEnv = { ...process.env, SSL_CERT_FILE: tls('ca.pem') }
 async function startStack() {
   stack = spawn(join(values.updater, '.venv/bin/python'), [join(values.updater, 'tests/e2e_stack.py'), '--work', join(work, 'stack'),
-    '--public-keys', publicKey, '--tls-cert', tls('server.pem'), '--tls-key', tls('server.key'), '--port', '8443', '--github-port', '8444'],
+    '--public-keys', publicKey, '--timestamp-key', join(values.keys, 'timestamp.key'), '--tls-cert', tls('server.pem'), '--tls-key', tls('server.key'),
+    '--port', '8443', '--github-port', '8444'],
   { env: stackEnv, stdio: ['ignore', 'pipe', 'inherit'] })
   await new Promise((done, fail) => {
     stack.stdout.on('data', chunk => { if (String(chunk).includes('READY')) done() })
@@ -73,9 +77,11 @@ async function startStack() {
   })
 }
 async function stopStack() { stack.kill(); await new Promise(done => { stack.once('exit', done) }) }
+// The admin API is only on the stack's unix socket (HMAC-authenticated); the ledger lives in the work directory.
 const updater = (...args) => execFileSync(join(values.updater, '.venv/bin/updater'), args, { encoding: 'utf8', env: {
-  ...stackEnv, UPDATER_ADMIN_URL: 'https://127.0.0.1:8443', UPDATER_ADMIN_TOKEN: readFileSync(join(work, 'stack/admin-token'), 'utf8'),
-  UPDATER_SIGNING_KEY: join(values.keys, 'release-signing.key'), UPDATER_PUBLIC_KEYS: publicKey } })
+  ...stackEnv, UPDATER_ADMIN_SOCKET: join(work, 'stack/admin.sock'), UPDATER_ADMIN_TOKEN: readFileSync(join(work, 'stack/admin-token'), 'utf8'),
+  UPDATER_SIGNING_KEY: join(values.keys, 'release-signing.key'), UPDATER_PUBLIC_KEYS: publicKey, UPDATER_TIMESTAMP_PUBLIC_KEYS: timestampKey,
+  UPDATER_LEDGER: join(work, 'ledger.json') } })
 
 // ---- install ids on either side of a 30 % rollout ---------------------------------------------
 const bucketIn = (id, version, rollout) => createHash('sha256').update(`rollout:${id}:${version}`).digest().readUInt32BE(0) * 100 < rollout * 2 ** 32
@@ -188,6 +194,7 @@ const v1 = oldRelease.version
 const v2 = newRelease.version
 try {
   await startStack()
+  updater('bootstrap', '--yes')
   updater('publish', v1, '--channel', 'beta', '--rollout', '100', '--manifest', join(values.old, 'release-manifest.signed'), '--yes')
   updater('publish', v2, '--channel', 'beta', '--rollout', '30', '--manifest', join(values.new, 'release-manifest.signed'), '--yes')
   console.log(`published ${v1} (100 %) and ${v2} (30 %) on beta; install ids in/out of the rollout: ${idIn} / ${idOut}`)
