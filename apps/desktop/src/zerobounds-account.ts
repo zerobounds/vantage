@@ -102,8 +102,9 @@ export function isTrustedSignInUrl(url: string, baseURL: string): boolean {
  * @param key - the API key; never logged.
  */
 export async function storeZeroboundsKey(invoke: HostInvoke, baseURL: string, key: string): Promise<void> {
-  await invoke({ namespace: 'credentials', method: 'set', args: { ref: ZEROBOUNDS_KEY_REF, value: key } })
+  // The origin first: a key read between the two writes must never be one without its origin.
   await invoke({ namespace: 'credentials', method: 'set', args: { ref: ZEROBOUNDS_KEY_ORIGIN_REF, value: new URL(baseURL).origin } })
+  await invoke({ namespace: 'credentials', method: 'set', args: { ref: ZEROBOUNDS_KEY_REF, value: key } })
 }
 
 /**
