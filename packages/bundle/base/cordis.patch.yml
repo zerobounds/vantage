@@ -475,6 +475,27 @@
       config:
         allowParallelInProgress: true
 
+    # Note-taking memory across sessions: note files under $DSH_HOME/memory
+    # (personal, and per project keyed by a hash of the project path, never in
+    # the workspace), the note index at the start of each conversation, and
+    # /notes. `enabled` and `autoSave` are the Settings > Memory switches.
+    - id: memory
+      name: '@deepseek-ai/dsh-memory'
+      config:
+        enabled: true
+        autoSave: true
+        maxNoteBytes: 8192
+        maxNotesPerScope: 200
+        indexMaxBytes: 3072
+
+    # note_write, note_list, note_read and note_delete. Saves ask first when
+    # autoSave is off, and after any of these tools ran since the user's last
+    # message.
+    - id: tool-memory
+      name: '@deepseek-ai/dsh-tool-memory'
+      config:
+        untrustedTools: [web_fetch, web_search, 'mcp__*', 'stagehand_*', 'browser_*']
+
     # Persisted same-session goals reach the model and the slash menu here; the
     # domain, driver, and `/goal` command are above.
     - id: tool-goal

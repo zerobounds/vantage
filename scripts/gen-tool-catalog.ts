@@ -78,6 +78,9 @@ import * as StagehandBrowserTools from '@deepseek-ai/dsh-experimental-browser-us
 import TeamService from '@deepseek-ai/dsh-agent-team'
 import * as ToolTeam from '@deepseek-ai/dsh-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
+import * as ToolMemory from '@deepseek-ai/dsh-tool-memory'
+import { MemoryService } from '@deepseek-ai/dsh-memory'
+import { createVolatile } from '@deepseek-ai/cosmokit'
 import type PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import * as PluginManagerTools from '@deepseek-ai/dsh-plugin-manager/tools'
 import type PluginMarket from '@deepseek-ai/dsh-plugin-market'
@@ -719,6 +722,20 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-memory',
+    dir: 'tool-memory',
+    source: 'packages/memory/tool-memory/src/index.ts',
+    requires: ['ctx.tools', 'ctx.memory', 'ctx.sessionProjections', 'a calling Agent for project notes'],
+    writes: ['tool/call', 'note files under $DSH_HOME/memory', 'tool/result', 'a memory-index user/message update on the next request'],
+    async mount(ctx) {
+      await ctx.plugin(MemoryService, {
+        enabled: createVolatile(true), autoSave: createVolatile(true), maxNoteBytes: 8192, maxNotesPerScope: 200, indexMaxBytes: 3072,
+      })
+      await ctx.plugin(ToolMemory, { untrustedTools: ['web_fetch', 'web_search', 'mcp__*', 'stagehand_*', 'browser_*'] })
+    },
+    note: 'The note tools exist only while the `memory` row\'s `enabled` switch is on. `note_write` and `note_delete` ask the user first when `autoSave` is off, or when an `untrustedTools` tool ran since the user\'s last message. Saves holding something that looks like a credential are refused.',
   },
   {
     pkg: '@deepseek-ai/dsh-experimental-tool-worktree',
