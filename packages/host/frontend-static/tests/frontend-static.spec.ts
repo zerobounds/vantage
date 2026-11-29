@@ -116,13 +116,15 @@ async function request(
   port: number | undefined,
   path: string,
   init?: RequestInit,
-): Promise<{ status: number; type: string | null; body: string }> {
+): Promise<{ status: number; type: string | null; body: string; policy: string | null; framing: string | null }> {
   if (port === undefined) throw new Error('frontend-static test: the listener has not bound a port')
   const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, init)
   return {
     status: response.status,
     type: response.headers.get('content-type'),
     body: await response.text(),
+    policy: response.headers.get('content-security-policy'),
+    framing: response.headers.get('x-frame-options'),
   }
 }
 
@@ -164,7 +166,7 @@ describe('real Loader composition', () => {
     })
     // The install icons are images; a launcher must not receive them as octet-stream.
     expect(await request(port, '/icon-192.png')).toMatchObject({ status: 200, type: 'image/png', body: 'PNG' })
-    expect(await request(port, '/app.js', { method: 'HEAD' })).toEqual({
+    expect(await request(port, '/app.js', { method: 'HEAD' })).toMatchObject({
       status: 200,
       type: 'text/javascript; charset=utf-8',
       body: '',
@@ -197,7 +199,15 @@ describe('real Loader composition', () => {
       expect(got.body.match(/<base\b/g)).toHaveLength(1)
       const base = got.body.indexOf('<base href="./">')
       expect(base).toBeLessThan(got.body.indexOf('<link rel="preload" as="script" href="plugins/boot.js">'))
-      expect(base).toBeLessThan(got.body.indexOf('<script>window.__T__=1</script>'))
+      expect(base).toBeLessThan(got.body.search(/<script nonce="[\w-]+">window\.__T__=1<\/script>/u))
+      // Clickjacking and script injection: no framing, and only this origin's or nonce-bearing scripts run.
+      const policy = got.policy ?? ''
+      const nonce = /'nonce-([\w-]+)'/u.exec(policy)?.[1]
+      expect(policy).toContain("frame-ancestors 'none'")
+      expect(policy).toContain("object-src 'none'")
+      expect(policy).toMatch(/script-src 'self' 'nonce-[\w-]+' 'wasm-unsafe-eval'(;|$)/u)
+      expect(got.framing).toBe('DENY')
+      expect(got.body.match(/<script(?=[\s>])/gu)?.length).toBe(got.body.match(new RegExp(`<script nonce="${nonce}"`, 'gu'))?.length)
     }
     // Default-token requests render for the Peer owned by the token provider.
     const admission = loaded.connection.authentication.authenticate({ headers: { host: `127.0.0.1:${String(port)}`, cookie } })
@@ -205,7 +215,7 @@ describe('real Loader composition', () => {
     expect(admission.peer).not.toBe(loaded.connection.browserPeer)
     expect(renderedFor).toEqual([admission.peer, admission.peer, admission.peer, admission.peer])
     offRows()
-    expect(await request(port, '/', authenticated({ method: 'HEAD' }))).toEqual({
+    expect(await request(port, '/', authenticated({ method: 'HEAD' }))).toMatchObject({
       status: 200,
       type: 'text/html; charset=utf-8',
       body: '',
@@ -219,7 +229,7 @@ describe('real Loader composition', () => {
     for (const path of ['/', '/index.html']) {
       const get = await request(port, path, authenticated())
       const head = await request(port, path, authenticated({ method: 'HEAD' }))
-      expect(get).toEqual({ status: 404, type: null, body: '' })
+      expect(get).toMatchObject({ status: 404, type: null, body: '' })
       expect(head).toEqual(get)
     }
 
@@ -237,10 +247,10 @@ describe('real Loader composition', () => {
     for (const path of [...ordinaryMisses, ...assetMisses]) {
       const get = await request(port, path)
       const head = await request(port, path, { method: 'HEAD' })
-      expect(get).toEqual({ status: 404, type: null, body: '' })
+      expect(get).toMatchObject({ status: 404, type: null, body: '' })
       expect(head).toEqual(get)
     }
-    expect(await request(port, '/api/no/such/route', authenticated())).toEqual({
+    expect(await request(port, '/api/no/such/route', authenticated())).toMatchObject({
       status: 404,
       type: 'text/plain;charset=UTF-8',
       body: 'not found',
@@ -371,12 +381,12 @@ describe('real Loader composition', () => {
     expect(renderedFor).toEqual([reader, reader])
     const head = await read('/', { method: 'HEAD' })
     expect({ status: head.status, type: head.headers.get('content-type'), body: await head.text() })
-      .toEqual({ status: 200, type: 'text/html; charset=utf-8', body: '' })
+      .toMatchObject({ status: 200, type: 'text/html; charset=utf-8', body: '' })
 
     // Assets, misses, traversal, and methods keep the HTTP semantics.
     const asset = await read('/app.js')
     expect({ status: asset.status, type: asset.headers.get('content-type'), body: await asset.text() })
-      .toEqual({ status: 200, type: 'text/javascript; charset=utf-8', body: 'export {}' })
+      .toMatchObject({ status: 200, type: 'text/javascript; charset=utf-8', body: 'export {}' })
     expect((await read('/missing.js')).status).toBe(404)
     expect((await read('/..%2f..%2fetc%2fpasswd')).status).toBe(403)
     expect((await read('/app.js', { method: 'POST', body: 'x' })).status).toBe(405)

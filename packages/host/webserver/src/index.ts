@@ -650,6 +650,10 @@ export class WebServer extends Service {
     // client dropping mid-body). Per-request failures log and answer 400 —
     // never a process exit.
     const listener = (req: IncomingMessage, res: ServerResponse): void => {
+      // No response of this server may be framed by another page (clickjacking); a route's own
+      // Content-Security-Policy replaces this default and must keep `frame-ancestors`.
+      res.setHeader('x-frame-options', 'DENY')
+      res.setHeader('content-security-policy', "frame-ancestors 'none'")
       const next = (): void => {
         const dispatch = async (): Promise<void> => { await this.ctx.waterfall(this, 'webserver/request', req, res, () => handle(req, res)) }
         void dispatch().catch((err: unknown) => {

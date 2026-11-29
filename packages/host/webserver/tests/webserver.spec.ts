@@ -1017,6 +1017,7 @@ describe('real Loader composition', () => {
     const res = {
       get writableEnded() { return finished },
       get headersSent() { return false },
+      setHeader: () => res,
       writeHead: () => res,
       write: () => !finished,
       end: () => { finished = true },

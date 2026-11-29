@@ -1,12 +1,20 @@
 import { valueMap } from '@deepseek-ai/cosmokit'
 
-// eslint-disable-next-line no-new-func
-/** Evaluate a JavaScript expression against a loader context scope. */
-export const evaluate = new Function('ctx', 'expr', `
+let evaluator: ((ctx: object, expr: string) => any) | undefined
+
+/**
+ * Evaluate a JavaScript expression against a loader context scope. The evaluator is created on first use, so a page
+ * whose Content Security Policy forbids `eval` can load this module as long as it evaluates no expression.
+ */
+export function evaluate(ctx: object, expr: string): any {
+  // eslint-disable-next-line no-new-func
+  evaluator ??= new Function('ctx', 'expr', `
   with (ctx) {
     return eval(expr)
   }
 `) as ((ctx: object, expr: string) => any)
+  return evaluator(ctx, expr)
+}
 
 /** Recursively replace YAML `!!js` expression nodes with evaluated values. */
 export function interpolate(ctx: object, value: any) {
