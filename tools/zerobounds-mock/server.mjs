@@ -16,7 +16,13 @@
  *   MOCK_REGION                   400 model_unavailable_in_region
  *   MOCK_END                      the model ends the conversation (meta.conversation_ended)
  *   MOCK_STREAM_ERROR             error chunk mid-stream
- * Test controls (no auth): GET /__mock/requests, POST /__mock/reset, POST /__mock/state {sessionUsed, weeklyUsed, keyUsed, resetCredits, tooManyKeys, meName, meEmail}
+ *   MOCK_BUSY                     429 too_many_running twice (Retry-After 1), then success
+ *   MOCK_HOURLY                   429 key_hourly_budget (Retry-After 1800)
+ *   MOCK_LINGER                   keep the body open 300 ms after [DONE] (counts client hang-ups)
+ * Staff (POST /__mock/state {staff: true}): GET /me says staff, GET /models lists backends, replies carry
+ * X-ZB-Served-By (state.servedBy, default gpu:dedicated), and the body field `backend` is accepted
+ * (non-staff: 403 backend_not_allowed; `gpu` on a model without GPUs: 409 backend_unavailable).
+ * Test controls (no auth): GET /__mock/requests (with hangups), {staff, servedBy} in POST /__mock/state, POST /__mock/reset, POST /__mock/state {sessionUsed, weeklyUsed, keyUsed, resetCredits, tooManyKeys, meName, meEmail}
  *   POST /__mock/issue-key {client_name?}  mints a signed-in key without the browser (for UI tests); returns the token body
  * Keys: the `--key` key is a "pasted" key (GET /me answers 403 sign_in_required). Every key
  * /auth/token issues is a new "signed-in" key `zbt_signin_...` that works everywhere and gets
@@ -43,8 +49,8 @@ const LOGIN_INTERVAL = Number(process.env.ZB_MOCK_LOGIN_INTERVAL ?? '5')
 const LOGIN_TTL = Number(process.env.ZB_MOCK_LOGIN_TTL ?? '600')
 
 const MODELS = [
-  { id: 'calamari-soft-cupcake', object: 'model', created: 1795560000, owned_by: 'zerobounds', default: true, usage_weight: 1, context_window: 262144, max_output_tokens: 131072 },
-  { id: 'calamari-quiet-acorn', object: 'model', created: 1795473600, owned_by: 'zerobounds', default: false, usage_weight: 0.5, context_window: 262144, max_output_tokens: 131072 },
+  { id: 'calamari-soft-cupcake', object: 'model', created: 1795560000, owned_by: 'zerobounds', default: true, usage_weight: 1, context_window: 262144, max_output_tokens: 131072, backends: ['tinker', 'gpu'] },
+  { id: 'calamari-quiet-acorn', object: 'model', created: 1795473600, owned_by: 'zerobounds', default: false, usage_weight: 0.5, context_window: 262144, max_output_tokens: 131072, backends: ['tinker'] },
 ]
 const SESSION_LIMIT = 1_000_000
 const WEEKLY_LIMIT = 5_000_000
@@ -59,6 +65,7 @@ function freshState() {
     weeklyStarted: new Date(now - 2 * 86_400_000).toISOString(),
     weeklyResets: new Date(now + 5 * 86_400_000).toISOString(),
     logins: [], tooManyKeys: false, meName: 'Mock User', meEmail: 'mock.user@example.com',
+    staff: false, servedBy: 'gpu:dedicated', hangups: 0, busyHits: 0,
     sessions: new Map(), rateHits: 0, capacityHits: 0, messageSeq: 4100, requests: [], resets: [{ id: 12, granted_at: new Date(now - 86_400_000).toISOString(), used_at: null }],
   }
 }
@@ -129,7 +136,7 @@ function me(req, res) {
   if (key === undefined) {
     return error(res, 403, 'This key was pasted or set in the environment, so it has no profile. Sign in with zb login to see your account.', { code: 'sign_in_required' })
   }
-  return json(res, 200, { object: 'user', name: state.meName, email: state.meEmail, key: { name: key.name, prefix: key.prefix, expires_at: key.expires_at } })
+  return json(res, 200, { object: 'user', name: state.meName, email: state.meEmail, staff: state.staff, key: { name: key.name, prefix: key.prefix, expires_at: key.expires_at } })
 }
 
 function textOf(content) {
@@ -211,11 +218,22 @@ async function chat(req, res) {
   if (prompt.includes('MOCK_CAPACITY') && state.capacityHits++ < 2) {
     return error(res, 503, 'The GPU servers are starting up. Try again in a few minutes.', { type: 'server_error', code: 'capacity_starting', meta: { message_id: state.messageSeq++ } }, { 'Retry-After': String(RETRY_AFTER) })
   }
+  if (prompt.includes('MOCK_BUSY') && state.busyHits++ < 2) {
+    return error(res, 429, 'Too many replies are running for this key. Try again in a moment.', { code: 'too_many_running' }, { 'Retry-After': String(RETRY_AFTER) })
+  }
+  if (prompt.includes('MOCK_HOURLY')) {
+    return error(res, 429, "This key's hourly token budget is used up.", { code: 'key_hourly_budget' }, { 'Retry-After': '1800' })
+  }
   if (prompt.includes('MOCK_REGION')) {
     return error(res, 400, "This model isn't available on Secure Cloud yet. Use Latest (the default model) instead.", { code: 'model_unavailable_in_region', param: 'model' })
   }
   const model = body.model === undefined || body.model === 'latest' || body.model === 'calamari' ? MODELS[0] : MODELS.find(m => m.id === body.model)
   if (!model) return error(res, 400, `There's no model called "${body.model}". GET /api/v1/models lists the ones you can use.`, { code: 'model_not_found', param: 'model' })
+  if (body.backend !== undefined && body.backend !== 'auto') {
+    if (!state.staff) return error(res, 403, 'Only staff can choose the backend.', { code: 'backend_not_allowed', param: 'backend' })
+    if (body.backend === 'gpu' && !model.backends.includes('gpu')) return error(res, 409, "This model isn't on our GPUs.", { code: 'backend_unavailable', param: 'backend' })
+  }
+  const servedBy = body.backend === 'tinker' ? 'tinker' : body.backend === 'gpu' ? 'gpu:dedicated' : state.servedBy
   if (body.max_tokens !== undefined && !(Number.isInteger(body.max_tokens) && body.max_tokens >= 1 && body.max_tokens <= 131072)) {
     return error(res, 400, '`max_tokens` must be a whole number from 1 to 131072.', { code: 'invalid_max_tokens', param: 'max_tokens' })
   }
@@ -243,7 +261,7 @@ async function chat(req, res) {
   const messageId = state.messageSeq++
   const id = `chatcmpl-${messageId}`
   const created = Math.floor(Date.now() / 1000)
-  const headers = { 'X-Message-Id': String(messageId), 'X-Session-Id': sessionId, ...usageHeaders(), ...(reply.ended ? { 'X-Conversation-Ended': 'true' } : {}) }
+  const headers = { 'X-Message-Id': String(messageId), 'X-Session-Id': sessionId, ...usageHeaders(), ...(reply.ended ? { 'X-Conversation-Ended': 'true' } : {}), ...(state.staff ? { 'X-ZB-Served-By': servedBy } : {}) }
   const finish = reply.toolCall ? 'tool_calls' : 'stop'
   const effort = body.reasoning_effort
   const reasoning = effort === false ? undefined : reply.reasoning
@@ -253,6 +271,8 @@ async function chat(req, res) {
     return json(res, 200, { id, object: 'chat.completion', created, model: model.id, choices: [{ index: 0, message, finish_reason: finish }], usage, meta: { message_id: messageId, session_id: sessionId, model: model.id, ...(reply.ended ? { conversation_ended: true } : {}) } }, headers)
   }
 
+  // A client that drops the connection before the body ends looks like a hang-up.
+  res.on('close', () => { if (!res.writableFinished) state.hangups += 1 })
   res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-request-id': randomUUID(), ...headers })
   const send = chunk => res.write(`data: ${JSON.stringify(chunk)}\n\n`)
   const base = { id, object: 'chat.completion.chunk', created, model: model.id }
@@ -274,7 +294,8 @@ async function chat(req, res) {
     send({ ...base, choices: [{ index: 0, delta: { content: text.slice(cut) }, finish_reason: 'stop' }], usage, ...(reply.ended ? { meta: { conversation_ended: true } } : {}) })
   }
   res.write('data: [DONE]\n\n')
-  res.end()
+  if (prompt.includes('MOCK_LINGER')) await new Promise(resolve => setTimeout(resolve, 300))
+  if (!res.destroyed) res.end()
 }
 
 async function startSession(req, res) {
@@ -397,7 +418,7 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
     const path = url.pathname
-    if (path === '/__mock/requests') return json(res, 200, { requests: state.requests })
+    if (path === '/__mock/requests') return json(res, 200, { requests: state.requests, hangups: state.hangups })
     if (path === '/__mock/reset' && req.method === 'POST') { state = freshState(); return json(res, 200, { ok: true }) }
     if (path === '/__mock/state' && req.method === 'POST') {
       const body = await readBody(req)
@@ -409,6 +430,8 @@ const server = createServer(async (req, res) => {
         state.resets = [...used, ...fresh]
       }
       if (typeof body?.tooManyKeys === 'boolean') state.tooManyKeys = body.tooManyKeys
+      if (typeof body?.staff === 'boolean') state.staff = body.staff
+      if (typeof body?.servedBy === 'string') state.servedBy = body.servedBy
       if (body?.meName === null || typeof body?.meName === 'string') state.meName = body.meName
       if (typeof body?.meEmail === 'string') state.meEmail = body.meEmail
       return json(res, 200, { ok: true })
@@ -436,7 +459,7 @@ const server = createServer(async (req, res) => {
     const route = `${req.method} ${path.slice('/api/v1'.length)}`
     switch (route) {
       case 'GET /me': record(req, null); return me(req, res)
-      case 'GET /models': return json(res, 200, { object: 'list', data: MODELS })
+      case 'GET /models': return json(res, 200, { object: 'list', data: state.staff ? MODELS : MODELS.map(({ backends: _staffOnly, ...model }) => model) })
       case 'GET /usage': return json(res, 200, usageBody())
       case 'GET /usage/resets': return json(res, 200, { object: 'list', data: state.resets.filter(r => !r.used_at).map(r => ({ ...r, object: 'usage.reset_credit' })), used: state.resets.filter(r => r.used_at).map(r => ({ ...r, object: 'usage.reset_credit' })) })
       case 'POST /usage/reset': {

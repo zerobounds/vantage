@@ -18,7 +18,10 @@
     { "path": "../../credentials/credentials" },
     { "path": "../../credentials/credentials-local" },
     { "path": "../../interaction/commands" },
+    { "path": "../../core/agent" },
     { "path": "../../core/session" },
+    { "path": "../../session/session-projection" },
+    { "path": "../../interaction/user-questions" },
     { "path": "../../llm/llm" },
     { "path": "../../typert/protocol" }
   ]

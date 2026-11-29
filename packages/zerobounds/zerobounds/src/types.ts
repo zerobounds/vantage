@@ -5,6 +5,8 @@
  * @module @deepseek-ai/dsh-zerobounds/types
  */
 
+import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
+
 /** One usage window (5-hour, weekly, or the API key's own cap). */
 export interface ZeroboundsUsageWindow {
   /** Weighted token limit; null when the window has no limit. */
@@ -88,6 +90,8 @@ export interface ZeroboundsAccount {
   readonly name: string | null
   readonly email: string
   readonly key: ZeroboundsAccountKey
+  /** Whether the account is Zerobounds staff (may pick the backend); false when the server does not say. */
+  readonly staff: boolean
 }
 
 /** Outcome of signing out from the Web UI. */
@@ -138,3 +142,50 @@ export interface ZeroboundsUseResetResult {
   readonly error: string | null
   readonly usage: ZeroboundsUsageSnapshot
 }
+
+/** Which backend a request asks for; `auto` sends nothing and lets the server choose. */
+export type ZeroboundsBackend = 'auto' | 'gpu' | 'tinker'
+
+/** One top-level Session's model use, including its sub-agents and compaction calls. */
+export interface ZeroboundsSessionMeter {
+  /** The top-level Session the counts belong to. */
+  readonly sessionId: string
+  readonly requests: number
+  readonly promptTokens: number
+  readonly completionTokens: number
+  /**
+   * Replies by `X-ZB-Served-By` value (`gpu:dedicated`, `tinker`, `tinker:fallback`, ...).
+   * Empty when the server does not say (it tells staff accounts only).
+   */
+  readonly servedBy: Readonly<Record<string, number>>
+  /** Calls running now. */
+  readonly running: number
+  /** Calls waiting for a free slot. */
+  readonly queued: number
+  /** Whether calls are held until the person answers the limit question. */
+  readonly paused: boolean
+  /** The current allowance; null means no limit. */
+  readonly limits: { readonly promptTokens: number | null; readonly requests: number | null; readonly concurrent: number | null }
+  /** The counts in one line, e.g. `1.2M tokens in 34 requests`. */
+  readonly line: string
+}
+
+/** What the Web UI shows for one Session: the meter and the chosen backend. */
+export interface ZeroboundsSessionView {
+  readonly meter: ZeroboundsSessionMeter
+  /** The backend this Session's requests ask for. */
+  readonly backend: ZeroboundsBackend
+}
+
+/** `X-ZB-Served-By` per assistant message id, for replies whose server said (staff accounts only). */
+export type ZeroboundsReplyBackends = Readonly<Record<string, string>>
+
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionMap {
+    /** Who answered each reply; see {@link ZeroboundsReplyBackends}. Not in Session summaries. */
+    zeroboundsReplies: SessionProjectionSummaryExcluded<ZeroboundsReplyBackends>
+  }
+}
+
+/** Backends per model id (staff only); `latest` names the default model's. */
+export type ZeroboundsModelBackends = Readonly<Record<string, readonly string[]>>

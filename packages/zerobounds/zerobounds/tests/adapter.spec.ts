@@ -7,6 +7,8 @@ import type { GenerateOptions, ReasoningEffortId, StreamChunk } from '@deepseek-
 
 const sid = (id: string) => brandString<NonNullable<GenerateOptions['sessionId']>>(id)
 import { ZeroboundsAdapter } from '../src/adapter.ts'
+import type { AdapterDependencies } from '../src/adapter.ts'
+import { SessionBudgets } from '../src/budget.ts'
 import { zbJson } from '../src/api.ts'
 import { SessionLinks } from '../src/sessions.ts'
 import { statusLine, usageReport } from '../src/format.ts'
@@ -31,14 +33,14 @@ beforeAll(async () => {
 afterAll(() => { server.kill() })
 beforeEach(async () => { await fetch(`${root.replace('/api/v1', '')}/__mock/reset`, { method: 'POST' }) })
 
-function setup(key: string | null = KEY) {
+function setup(key: string | null = KEY, extra: Partial<AdapterDependencies> = {}) {
   const usage = new UsageState('127.0.0.1', [80, 95])
   const links = new SessionLinks(undefined, { harness: 'test' })
   const connection = () => ({ baseURL: root, apiKey: async () => key ?? undefined })
   const adapter = new ZeroboundsAdapter({
     connection, providerName: 'Zerobounds', defaultEffort: 'low', replayReasoning: false, linkSessions: true,
     streamIdleTimeoutMs: 10_000, modelsMaxAgeMs: 60_000,
-    retryPolicy: resolveRetryPolicy(undefined, 'test'), usage, links, afterReply: () => {},
+    retryPolicy: resolveRetryPolicy(undefined, 'test'), usage, links, afterReply: () => {}, ...extra,
   })
   return { adapter, usage, links, connection }
 }
@@ -58,9 +60,13 @@ async function failure(stream: AsyncIterable<StreamChunk>): Promise<LlmError> {
   throw new Error('expected a failure')
 }
 
-const requests = async () => (await (await fetch(`${root.replace('/api/v1', '')}/__mock/requests`)).json() as {
+const mockLog = async () => await (await fetch(`${root.replace('/api/v1', '')}/__mock/requests`)).json() as {
   requests: { path: string; headers: Record<string, string>; body: Record<string, unknown> }[]
-}).requests
+  hangups: number
+}
+const requests = async () => (await mockLog()).requests
+const mockState = (body: Record<string, unknown>) => fetch(`${root.replace('/api/v1', '')}/__mock/state`, { method: 'POST', body: JSON.stringify(body) })
+const finishOf = (chunks: StreamChunk[]) => chunks.at(-1) as Extract<StreamChunk, { type: 'finish' }>
 
 describe('zerobounds adapter against the mock API', () => {
   it('lists the latest alias first, then the models from GET /models', async () => {
@@ -159,7 +165,8 @@ describe('zerobounds adapter against the mock API', () => {
     const { adapter, usage } = setup()
     const error = await failure(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('MOCK_QUOTA')] }))
     expect(error.code).toBe('QUOTA')
-    expect(error.message).toMatch(/You've used all of your 5-hour limit\. It resets in 4h \(\w{3} \d+ \w{3} \d\d:\d\d UTC\)\. You have 1 banked reset: run \/usage-reset/u)
+    expect(error.message).toMatch(/^You've used all of your 5-hour limit\. It resets in 4h \(\w{3} \d+ \w{3} \d\d:\d\d UTC\)\./u)
+    expect(error.message).toContain('You have 1 banked reset: run /usage-reset')
     expect(usage.snapshot().level).toBe('exhausted')
   })
 
@@ -217,5 +224,82 @@ describe('zerobounds adapter against the mock API', () => {
     usage.applyReport(await zbJson(connection(), '/usage'))
     expect(usage.snapshot().level).toBe('critical')
     expect(warnings[1]).toBe('critical: You\'ve used 96% of your 5-hour limit; resets in 4h.')
+  })
+
+  it('reads a finished reply to the end instead of hanging up on the server', async () => {
+    const { adapter } = setup()
+    const chunks = await collect(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('MOCK_LINGER hi')], sessionId: sid('s-linger') }))
+    expect(chunks.at(-1)?.type).toBe('finish')
+    // The body stays open 300 ms after [DONE]; give the drain time to see it close.
+    await new Promise(resolve => setTimeout(resolve, 600))
+    expect((await mockLog()).hangups).toBe(0)
+  })
+
+  it('still drops the connection when the caller cancels mid-reply', async () => {
+    const { adapter } = setup()
+    const abort = new AbortController()
+    const stream = adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('MOCK_LINGER hi')], signal: abort.signal })
+    for await (const chunk of stream) { if (chunk.type === 'text-delta') break }
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect((await mockLog()).hangups).toBe(1)
+  })
+
+  it('records X-ZB-Served-By in the reply only when the server sends it (staff)', async () => {
+    const plain = finishOf(await collect(setup().adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('hi')] })))
+    expect(plain.replayState).toBeUndefined()
+    await mockState({ staff: true, servedBy: 'tinker:fallback' })
+    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 0, maxConcurrent: 0 }, undefined)
+    const staff = finishOf(await collect(setup(KEY, { budget }).adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('hi')], sessionId: sid('s-staff') })))
+    expect(staff.replayState).toEqual({ response: { servedBy: 'tinker:fallback' } })
+    const meter = budget.meter('s-staff')
+    expect(meter).toMatchObject({ requests: 1, servedBy: { 'tinker:fallback': 1 }, running: 0 })
+    expect(meter.promptTokens).toBeGreaterThan(0)
+    expect(meter.line).toMatch(/ tokens in 1 request \(Tinker 1 \(1 fallback\)\)$/u)
+  })
+
+  it('sends the chosen backend and explains refusals', async () => {
+    const { adapter } = setup(KEY, { backend: () => 'gpu' })
+    const denied = await failure(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('hi')] }))
+    expect(denied.code).toBe('INVALID_REQUEST')
+    expect(denied.message).toContain('Only Zerobounds staff')
+    await mockState({ staff: true })
+    expect(await adapter.modelBackends()).toEqual({ 'calamari-soft-cupcake': ['tinker', 'gpu'], 'latest': ['tinker', 'gpu'], 'calamari-quiet-acorn': ['tinker'] })
+    await collect(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('hi')] }))
+    const sent = (await requests()).filter(r => r.path === '/api/v1/chat/completions')
+    expect(sent.map(r => r.body.backend)).toEqual(['gpu', 'gpu'])
+    const unavailable = await failure(adapter.stream({ provider: 'zerobounds', model: 'calamari-quiet-acorn', messages: [user('hi')] }))
+    expect(unavailable.code).toBe('MODEL_UNSUPPORTED')
+    expect(unavailable.message).toContain("isn't on our GPUs")
+    await collect(setup().adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('auto')] }))
+    expect((await requests()).at(-1)!.body).not.toHaveProperty('backend')
+  })
+
+  it('waits out too_many_running inside one call, outside the retry budget', async () => {
+    const { adapter } = setup()
+    const chunks = await collect(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('MOCK_BUSY')] }))
+    expect(chunks.at(-1)?.type).toBe('finish')
+    expect((await requests()).filter(r => r.path === '/api/v1/chat/completions')).toHaveLength(3)
+  })
+
+  it('stops at key_hourly_budget with the time it frees up, without a retry delay', async () => {
+    const { adapter } = setup()
+    const error = await failure(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('MOCK_HOURLY')] }))
+    expect(error.code).toBe('QUOTA')
+    expect(error.message).toMatch(/^This key has used its hourly token budget\. It frees up in 30m \(\w{3} \d+ \w{3} \d\d:\d\d UTC\)\.$/u)
+    expect(error.failure.providerRetryAfterMs).toBeUndefined()
+  })
+
+  it('pauses a chat at its allowance and goes on when the person says so', async () => {
+    const asked: string[] = []
+    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 1, maxConcurrent: 0 }, async (rootId, meter) => {
+      asked.push(`${rootId}: ${meter.requests}`)
+      return 'continue'
+    })
+    const { adapter } = setup(KEY, { budget, rootSession: id => id.replace(/-child$/u, '') })
+    await collect(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('one')], sessionId: sid('chat') }))
+    await collect(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('two')], sessionId: sid('chat-child') }))
+    expect(asked).toEqual(['chat: 1'])
+    expect(budget.meter('chat').requests).toBe(2)
+    expect(budget.meter('chat').limits.requests).toBe(2)
   })
 })
