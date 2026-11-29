@@ -40,8 +40,14 @@ const EVIDENCE_PATTERNS: readonly RegExp[] = [
   /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/gu,
   /\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+\b/gu,
   /\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b/gu,
-  // SCREAMING_CASE constants
-  /\b[A-Z][A-Z0-9]{3,}(?:_[A-Z0-9]+)*\b/gu,
+  // SCREAMING_CASE constants. An underscore or a digit is required, because
+  // without one the pattern matches shouted English: a child closing with
+  // "NOTHING FOUND" would otherwise be tracked as having found something, and
+  // the lead would be forced to keep working over a negative result. The cost
+  // is that a bare `ENOMEM` is not evidence on its own, which is tolerable —
+  // a report naming one also names the file or function it is in.
+  /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/gu,
+  /\b[A-Z][A-Z]*\d[A-Z0-9]*\b/gu,
   // Anything the report put in backticks
   /`([^`\n]{3,60})`/gu,
 ]

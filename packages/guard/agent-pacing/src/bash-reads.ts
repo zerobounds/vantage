@@ -18,8 +18,13 @@ const DISQUALIFYING = /[;&><`$(){}*?[\]\n]|\|\|/u
 /** Commands that only reproduce a file's bytes. */
 const READERS = new Set(['cat', 'head', 'tail', 'nl'])
 
-/** `sed` scripts that only select lines to print, e.g. `40,80p` or `12p`. */
-const SED_RANGE = /^\d+(?:,(?:\d+|\$))?p$/u
+/**
+ * `sed` scripts that only select lines to print, e.g. `40,80p` or `12p`.
+ * `40,$p` is deliberately absent: `$` has to disqualify a command outright,
+ * because `cat $HOME/x` must not be read as a literal path, and a sed range
+ * is not worth making that check conditional. Such a command stays with bash.
+ */
+const SED_RANGE = /^\d+(?:,\d+)?p$/u
 
 /** A flag that makes an otherwise-plain reader something else. */
 const STREAMING_FLAGS = new Set(['-f', '--follow', '-F'])
