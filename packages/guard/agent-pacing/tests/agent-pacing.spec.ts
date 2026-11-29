@@ -354,6 +354,42 @@ describe('sub-agent scope ownership', () => {
     expect(results(agent).filter(result => result.isError)).toHaveLength(0)
   })
 
+  // Item 7 of the audit: the one hit was in code two weeks old while six
+  // agents swept years-stable code.
+  it('offers the recent-churn recipe at the first delegation, when it can still change the picks', async () => {
+    const ctx = await harness(base)
+    const agent = await run(ctx, new MockAdapter([
+      toolCallResponse('c1', 'subagent', { description: 'netdev subsystem', prompt: 'go' }),
+      textResponse('done'),
+    ]))
+
+    const found = notes(agent)
+    expect(found).toHaveLength(1)
+    expect(found[0]!.summary).toBe('route by recent churn')
+    expect(found[0]!.text).toContain('git log --since=1.month --name-only --pretty=format: | sort -u')
+    expect(found[0]!.text).toContain('least likely to hold a new bug')
+  })
+
+  it('offers the churn recipe once, not at every spawn', async () => {
+    const ctx = await harness(base)
+    const agent = await run(ctx, new MockAdapter([
+      toolCallResponse('c1', 'subagent', { description: 'netdev subsystem', prompt: 'go' }),
+      toolCallResponse('c2', 'subagent', { description: 'iommu page tables', prompt: 'go' }),
+      toolCallResponse('c3', 'subagent', { description: 'audio codecs', prompt: 'go' }),
+      textResponse('done'),
+    ]))
+    expect(notes(agent).filter(note => note.summary === 'route by recent churn')).toHaveLength(1)
+  })
+
+  it('omits the churn recipe when churnRouting is false', async () => {
+    const ctx = await harness({ ...base, churnRouting: false })
+    const agent = await run(ctx, new MockAdapter([
+      toolCallResponse('c1', 'subagent', { description: 'netdev subsystem', prompt: 'go' }),
+      textResponse('done'),
+    ]))
+    expect(notes(agent)).toHaveLength(0)
+  })
+
   it('forgets the table when a new instruction arrives', async () => {
     const ctx = await harness(base)
     const adapter = new MockAdapter([

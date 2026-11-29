@@ -93,6 +93,22 @@ export interface ScopeClaim {
 }
 
 /**
+ * The churn recipe, shown once when a lead starts delegating.
+ *
+ * It arrives at the first spawn rather than standing in the system prompt,
+ * because that is the one moment it can change a decision — the lead is about
+ * to choose areas — and because a standing rule costs tokens on every request
+ * for the many turns that delegate nothing.
+ * @returns the note text.
+ */
+export function churnRecipe(): string {
+  return 'Before you fill out the rest of the fleet, check what actually changed recently:\n'
+    + '  git log --since=1.month --name-only --pretty=format: | sort -u\n'
+    + 'Add `-- <path>` to scope it, or `--since=2.weeks` to narrow it. '
+    + 'An area with no recent commits is the least likely to hold a new bug, so it is the last one worth an agent.'
+}
+
+/**
  * The ownership table, shown with every spawn so the lead sees what is already
  * claimed instead of having to remember it.
  * @param table - every claim, in the order they were made.

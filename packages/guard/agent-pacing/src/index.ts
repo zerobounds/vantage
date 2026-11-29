@@ -53,7 +53,7 @@ import type { Claim } from './scopes.ts'
 import { buildReport, unreported } from './findings.ts'
 import type { Report } from './findings.ts'
 import {
-  bashReadDenial, bashReadNote, checkpointNote, duplicateScopeDenial, duplicateScopeNote,
+  bashReadDenial, bashReadNote, checkpointNote, churnRecipe, duplicateScopeDenial, duplicateScopeNote,
   emptyFinalMessageNote, readBudgetDenial, readBudgetNote, renderOwnership, unreportedFindingsNote,
 } from './text.ts'
 
@@ -93,6 +93,8 @@ export interface Config {
   scopeOverlap?: number
   /** Check that a lead's answer carries what its sub-agents reported (default true). */
   relayFindings?: boolean
+  /** Show the recent-churn recipe at a lead's first delegation (default true). */
+  churnRouting?: boolean
   /** Extra steps a lead may be forced into per turn to collect dropped findings (default 1). */
   maxForcedContinuations?: number
 }
@@ -113,6 +115,7 @@ export const Config: z<Config> = z.object({
   duplicateScopes: enforcement().default('deny'),
   scopeOverlap: z.number().min(0).max(1).default(0.5),
   relayFindings: z.boolean().default(true),
+  churnRouting: z.boolean().default(true),
   maxForcedContinuations: z.natural().default(1),
 })
 
@@ -203,6 +206,7 @@ export function apply(ctx: Context, config: Config): void {
   const bashFileReads = config.bashFileReads as Enforcement
   const duplicateScopes = config.duplicateScopes as Enforcement
   const relayFindings = config.relayFindings as boolean
+  const churnRouting = config.churnRouting as boolean
 
   const states = new WeakMap<Agent, State>()
   const matches = (patterns: readonly RegExp[], toolName: string): boolean =>
@@ -303,7 +307,11 @@ export function apply(ctx: Context, config: Config): void {
         state.unbound.push(claim)
         if (existing !== undefined && duplicateScopes === 'warn') {
           notes.push(note(duplicateScopeNote(scope, existing.agent, state.claims), `${scope} overlaps ${existing.agent}`))
-        } else if (state.claims.length > 1) {
+        } else if (state.claims.length === 1) {
+          // The first spawn is the one moment churn routing can still change
+          // which areas the lead picks.
+          if (churnRouting) notes.push(note(churnRecipe(), 'route by recent churn'))
+        } else {
           notes.push(note(renderOwnership(state.claims), `${state.claims.length} areas claimed`))
         }
       }
