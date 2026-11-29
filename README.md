@@ -16,6 +16,23 @@ pnpm zb headless "summarize this repository"
 
 `node apps/cli/lib/bin.js` is the same CLI without pnpm; link it as `zb` if you like (`ln -s "$PWD/apps/cli/lib/bin.js" ~/.local/bin/zb`).
 
+## Installing and updating
+
+```sh
+curl -fsSL https://<update service>/install.sh | sh            # macOS, Linux (add `-s -- --desktop` for the Linux app)
+irm https://<update service>/install.ps1 | iex                 # Windows PowerShell
+```
+
+The scripts check the release list's signature against the key pinned in them, then the size and SHA-256 of each download, and install into `~/.local/share/vantage` with `zb` in `~/.local/bin` (`%LOCALAPPDATA%\vantage` on Windows), without root.
+
+- `zb update` installs a newer release (only for installer-made installs); `zb update --check` only reports; `--channel beta` switches channels.
+- Once a day at most, `zb` refreshes a cached check in the background and prints one line on a terminal when a newer version is available. `ZB_NO_UPDATE_CHECK=1` (or `NO_UPDATE_NOTIFIER=1`, or `CI`) turns that off. Nothing about you is sent: the request carries `vantage-cli/<version> (<os>; <arch>)`; the rollout id never leaves `~/.zerobounds/update/install-id`.
+- An installed CLI uses only the update service and public keys sealed into its bundle's `release.json`. A source checkout has updates only with `ZB_UPDATE_URL` and `ZB_UPDATE_PUBLIC_KEYS` set.
+
+## Releasing
+
+`scripts/release/release.mjs --version <v> --key <release-signing.key> [--dry-run]` builds and packages the desktop app, builds the CLI bundle (`scripts/release/build-cli-bundle.mjs`), writes `SHA256SUMS`, signs `release-manifest.signed` with the offline key, and uploads one GitHub release with `gh`; `--dry-run` does all of it locally and only prints the `gh` command. Product names, the command and the releases repository are in `scripts/release/product.json` (environment overrides: `RELEASE_PRODUCT_NAME`, `RELEASE_PRODUCT`, `RELEASE_COMMAND`, `RELEASE_REPO`). Offering a release to users happens on the update service (`updater publish`); see `~/Documents/Updater/README.md`.
+
 ## Signing in
 
 - `zb login` opens chat.zerobounds.org in your browser; approve the request and the CLI receives a new API key named "Harness on <host>" (PKCE, loopback redirect to 127.0.0.1).
@@ -74,13 +91,13 @@ On Linux the Host runs under the bundled standalone Node (the same version as El
 
 Development: `pnpm run dev:desktop` (build and launch) or `pnpm run start:desktop` (launch the last build).
 
-**Updates are off.** No feed is built in, the app never checks, and **Check for Updates…** says so. To turn them on later, package with `ZB_DESKTOP_UPDATE_URL=https://…/feed/` (a generic electron-updater feed, HTTPS only); the URL is sealed into the app, and `ZB_DESKTOP_UPDATE_URL` at launch overrides it.
+**Updates.** A build has updates only when it is packaged with both `ZB_DESKTOP_UPDATE_URL=https://<update service>/` and `ZB_UPDATE_PUBLIC_KEYS=<release signing public key>`; both are sealed into the app, and a packaged app ignores those variables at launch. Without them (the default) the app never checks, and **Check for Updates…** says updates are off. With them, every check downloads the service's signed feed and verifies it against the pinned Ed25519 key, picks a release by a random install id kept on this computer (staged rollouts), refuses downgrades unless the feed marks a signed rollback, checks electron-updater's metadata against the signed feed, and hashes the downloaded AppImage before it may be installed. The service is in `~/Documents/Updater` (its README describes the formats); `apps/desktop/src/update-verification.ts` is the gate. The beta channel is the desktop's development (`nightly`) setting.
 
 The Windows and macOS configurations are branded too (`org.zerobounds.harness`, Z icons), but they are not built or tested here.
 
 ## Privacy
 
-No telemetry, product analytics, crash upload, update checks, DeepSeek account, or DeepSeek web search are enabled. Model requests go only to the Zerobounds API. `web_fetch` fetches the pages the model asks for directly.
+No telemetry, product analytics, crash upload, DeepSeek account, or DeepSeek web search are enabled. Model requests go only to the Zerobounds API. Update checks happen only in builds with an update service configured, at most once a day for the CLI notice, and send only the product version. `web_fetch` fetches the pages the model asks for directly.
 
 The desktop app also has DeepSeek's product-analytics exporter, mandatory-update policy service, embedded Platform pages and Feishu test sign-in turned off, and Chromium's spellcheck dictionary download disabled. Crash reports stay in the local logs directory. Network use that happens only when you ask for it: model calls and sign-in (Zerobounds), `web_fetch`, plugin installs (npm registry), the sidebar Browser tab, and the optional plugin-market bundle if you switch it on.
 
@@ -98,6 +115,8 @@ pnpm exec vitest run packages/zerobounds apps/cli/tests apps/desktop apps/deskto
 ZB_SANDBOX_UID=$(id -u) ZB_SANDBOX_GID=$(id -g) unshare -rnm tools/zerobounds-mock/desktop-sandbox.sh /tmp/zb-run \
   node tools/zerobounds-mock/desktop-smoke.mjs --theme light   # add --executable <AppImage> for the package
 ```
+
+`desktop-update-e2e.mjs` (inside the same sandbox) and `cli-update-e2e.mjs` (inside `unshare -rn`) run two packaged releases against the local update service and a fake GitHub over TLS with a test-only CA: rollout, pull, forged feed, tampered download, downgrade, rollback, and the update itself (see the files for the commands).
 
 `desktop-smoke.mjs` signs in through the browser flow, chats, reads the usage pill and the account spot, opens Plugins, Settings, Check for Updates and About, signs out, and pastes a key. Screenshots go to `/tmp/zb-desktop-shots`.
 

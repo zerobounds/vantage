@@ -1,0 +1,8 @@
+{
+  "productName": "Vantage",
+  "product": "vantage",
+  "command": "zb",
+  "releaseRepo": "zerobounds/vantage-releases",
+  "updateUrl": "",
+  "publicKeys": []
+}
