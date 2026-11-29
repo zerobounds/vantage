@@ -23,10 +23,6 @@
       "types": "./lib/types/login.d.ts",
       "default": "./lib/types/login.js"
     },
-    "./site": {
-      "types": "./lib/types/site.d.ts",
-      "default": "./lib/types/site.js"
-    },
     "./typert": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"

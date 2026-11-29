@@ -212,7 +212,6 @@
       "@deepseek-ai/dsh-zerobounds/types": ["./packages/zerobounds/zerobounds/src/types.ts"],
       "@deepseek-ai/dsh-zerobounds/format": ["./packages/zerobounds/zerobounds/src/format.ts"],
       "@deepseek-ai/dsh-zerobounds/login": ["./packages/zerobounds/zerobounds/src/login.ts"],
-      "@deepseek-ai/dsh-zerobounds/site": ["./packages/zerobounds/zerobounds/src/site.ts"],
       "@deepseek-ai/dsh-goal/types": ["./packages/goal/goal/src/types.ts"],
       "@deepseek-ai/dsh-goal/client": ["./packages/goal/goal/src/client.ts"],
       "@deepseek-ai/dsh-llm/types": ["./packages/llm/llm/src/types.ts"],

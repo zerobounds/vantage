@@ -1,6 +1,6 @@
 /**
  * Which addresses belong to the Zerobounds site a Harness talks to.
- * Dependency-free, so the sign-in flows and the Desktop main process can use it.
+ * Dependency-free, so the sign-in flows can use it.
  * @module @deepseek-ai/dsh-zerobounds/site
  */
 

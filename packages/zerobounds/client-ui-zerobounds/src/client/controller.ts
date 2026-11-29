@@ -4,7 +4,7 @@
  * Remote namespace); the API key itself never reaches the browser.
  */
 import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import { isSitePage } from '@deepseek-ai/dsh-zerobounds/site'
+import { isSitePage } from './site.ts'
 import type {
   ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsUsageSnapshot,
   ZeroboundsUseResetResult,

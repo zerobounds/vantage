@@ -7,7 +7,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BrandWordmark, Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
-import { isSitePage } from '@deepseek-ai/dsh-zerobounds/site'
+import { isSitePage } from './site.ts'
 import type { ZeroboundsSignInView, ZeroboundsUsageSnapshot } from '@deepseek-ai/dsh-zerobounds/types'
 import type { ZeroboundsController } from './controller.ts'
 import css from './SignInPanel.module.css'
