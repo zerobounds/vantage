@@ -18,6 +18,7 @@ function activity(name: string): RunningProcessActivity {
   if (name === 'web_fetch') return 'webFetch'
   if (name === 'subagent' || name.startsWith('subagent_')) return 'subagents'
   if (['todo_write', 'create_goal', 'update_goal', 'get_goal'].includes(name)) return 'plan'
+  if (name.startsWith('note_')) return 'memory'
   if (name === 'ask_user_question' || name === 'request_user_input') return 'questions'
   return 'tools'
 }

@@ -109,6 +109,7 @@
     "@deepseek-ai/dsh-web": "workspace:*",
     "@deepseek-ai/dsh-action-cards": "workspace:*",
     "@deepseek-ai/dsh-plugin-recommendations": "workspace:*",
-    "@deepseek-ai/dsh-zerobounds": "workspace:*"
+    "@deepseek-ai/dsh-zerobounds": "workspace:*",
+    "@deepseek-ai/dsh-memory": "workspace:*"
   }
 }

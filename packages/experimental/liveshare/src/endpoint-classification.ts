@@ -225,6 +225,10 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'zerobounds/signOut': 'owner-only', // owner removes the Zerobounds key
   'zerobounds/snapshot': 'owner-only', // owner Zerobounds account usage
   'zerobounds/useReset': 'owner-only', // owner spends a banked Zerobounds reset
+  'memory/overview': 'owner-only', // owner memory notes and settings
+  'memory/readNote': 'owner-only', // owner memory note content
+  'memory/saveNote': 'owner-only', // owner writes a memory note
+  'memory/deleteNote': 'owner-only', // owner deletes a memory note
   'messageFeedback/delete': 'owner-only', // owner message feedback
   'messageFeedback/list': 'owner-only', // owner message feedback
   'messageFeedback/put': 'owner-only', // owner message feedback
