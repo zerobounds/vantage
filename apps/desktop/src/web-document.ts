@@ -11,6 +11,31 @@ const MIME: Readonly<Record<string, string>> = {
 const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
 
 /**
+ * The application document's Content Security Policy, as `zb web` sends it: scripts from this origin or carrying the
+ * per-response nonce (the boot script and the Host's injected rows), no objects, no framing; `connect-src` adds the
+ * loopback Host the client streams from.
+ * @param nonce - this response's script nonce.
+ * @returns the header value.
+ */
+export function desktopDocumentPolicy(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https: http:",
+    "font-src 'self' data:",
+    "media-src 'self' data: blob:",
+    "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*",
+    "worker-src 'self' blob:",
+    "frame-src 'self' blob: https: http:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ')
+}
+
+/**
  * Read an application-owned static asset; the index waits for asynchronous Host injections.
  * @param request - Local application request.
  * @param root - Packaged Web dist directory.
@@ -29,10 +54,18 @@ export async function serveWebDocument(request: Request, root: string): Promise<
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Response(null, { status: 404 })
     throw error
   }
-  const content = pathname === '/' || pathname === '/index.html'
-    ? body.toString().replace('<head>', '<head>' + BOOT) : new Uint8Array(body)
+  const isIndex = pathname === '/' || pathname === '/index.html'
+  const nonce = randomBytes(18).toString('base64url')
+  const content = isIndex
+    ? body.toString().replace('<head>', '<head>' + BOOT).replace(/<script(?=[\s>])/giu, `<script nonce="${nonce}"`)
+    : new Uint8Array(body)
+  const type = MIME[extname(target)] ?? 'application/octet-stream'
   return new Response(request.method === 'HEAD' ? null : content, {
-    headers: { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' },
+    headers: {
+      'content-type': type,
+      ...isIndex ? { 'content-security-policy': desktopDocumentPolicy(nonce) } : {},
+      ...type.startsWith('text/html') ? { 'x-frame-options': 'DENY' } : {},
+    },
   })
 }
 

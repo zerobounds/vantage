@@ -26,6 +26,9 @@ export async function applyIndexInjections(
         break
       case 'script': {
         const el = document.createElement('script')
+        // A document whose Content Security Policy admits scripts by nonce passes it on to the rows it runs.
+        const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
+        if (nonce !== undefined && nonce !== '') el.nonce = nonce
         el.textContent = row.text
         ;(row.placement === 'head' ? document.head : document.body).append(el)
         break

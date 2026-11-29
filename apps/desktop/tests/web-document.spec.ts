@@ -31,6 +31,13 @@ it('serves the Web entry and assets without starting or contacting a Host', asyn
   const response = await serveWebDocument(new Request('dsh-app://app/'), root)
   const html = await response.text()
   expect(html.indexOf('Promise.withResolvers()')).toBeLessThan(html.indexOf('assets/entry.js'))
+  // Only this origin's scripts and the nonce-bearing boot script run, and nothing may frame the window.
+  const policy = response.headers.get('content-security-policy') ?? ''
+  const nonce = /'nonce-([\w-]+)'/u.exec(policy)?.[1]
+  expect(policy).toContain("frame-ancestors 'none'")
+  expect(policy).toContain("object-src 'none'")
+  expect(html.match(/<script nonce="([\w-]+)"/gu)).toEqual([`<script nonce="${nonce}"`, `<script nonce="${nonce}"`])
+  expect(response.headers.get('x-frame-options')).toBe('DENY')
   expect(await (await serveWebDocument(new Request('dsh-app://app/assets/entry.js'), root)).text()).toContain('entryLoaded')
   expect(fetch).not.toHaveBeenCalled()
   expect((await serveWebDocument(new Request('dsh-app://app/%2e%2e%2fprivate'), root)).status).toBe(403)
