@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-web-app/startup
  */
 
-import { Command } from 'commander'
+import { Command, Option } from 'commander'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseCmdline } from '@deepseek-ai/dsh-cmdline'
 import { isWildcardHost, type TlsConfig } from '@deepseek-ai/dsh-host-webserver'
@@ -39,6 +39,8 @@ export interface WebStartupValues {
   trustedHosts: string[]
   /** Server certificate chain and unencrypted private key supplied together. */
   tls?: TlsConfig
+  /** `--backend`: the Zerobounds backend new chats ask for (staff only); absent leaves the configured one. */
+  backend?: 'auto' | 'gpu' | 'tinker'
 }
 
 /** The web flag family, as commander parsed it. */
@@ -50,6 +52,7 @@ interface WebOptions {
   trustedHost?: string[]
   tlsCert?: string
   tlsKey?: string
+  backend?: 'auto' | 'gpu' | 'tinker'
 }
 
 /**
@@ -68,6 +71,7 @@ function webCommand(): Command {
     .option('--trusted-host <authority...>', 'extra authority the /api browser-trust fence accepts (host or host:port; repeatable)')
     .option('--tls-cert <file>', 'PEM server certificate chain; requires --tls-key')
     .option('--tls-key <file>', 'unencrypted PEM private key; requires --tls-cert')
+    .addOption(new Option('--backend <backend>', 'Zerobounds backend new chats ask for (staff only)').choices(['auto', 'gpu', 'tinker']))
     .addHelpText('after', `
 Examples:
   zb --profile web                          serve on the composed host and port
@@ -118,6 +122,7 @@ export function apply(ctx: Context): void {
       ...options.publicUrl !== undefined && { publicUrl: options.publicUrl },
       ...tls !== undefined && { tls },
       trustedHosts: options.trustedHost ?? [],
+      ...options.backend !== undefined && { backend: options.backend },
     } satisfies WebStartupValues)
   })
   parseCmdline(ctx, program)

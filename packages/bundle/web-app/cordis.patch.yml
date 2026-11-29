@@ -29,6 +29,12 @@
     path: ':memory:'
     openAt: never
 
+# Zerobounds: `--backend` picks the backend new chats ask for (staff only).
+- id: zerobounds
+  inject: [webStartup]
+  config:
+    backend: !!js ctx.webStartup.backend ?? 'auto'
+
 # ── web-only host rows, the transport layer, and the browser roster ─────────
 
 # `dsh.client` rows are the browser roster the modules node half scans into

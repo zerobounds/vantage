@@ -45,8 +45,11 @@
 - id: deepseek-account
   disabled: true
 
-# Zerobounds: per-turn token counts, the usage status line and 80%/95%
-# warnings go to stderr after each turn; stdout keeps only the answer.
+# Zerobounds: per-turn token counts, the usage status line, this chat's meter
+# and 80%/95% warnings go to stderr after each turn; stdout keeps only the
+# answer. `--backend` picks the backend (staff only).
 - id: zerobounds
+  inject: [headlessStartup]
   config:
     statusLine: stderr
+    backend: !!js ctx.headlessStartup.backend ?? 'auto'

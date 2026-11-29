@@ -37,6 +37,8 @@ export interface HeadlessStartupValues {
   approvalPolicy?: ApprovalPolicy
   /** Explicit absolute write grants for this invocation; absent adds no directories. */
   additionalWritableRoots?: string[]
+  /** Zerobounds backend this task asks for (staff only); absent leaves the configured one. */
+  backend?: 'auto' | 'gpu' | 'tinker'
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -62,6 +64,7 @@ function headlessCommand(): Command {
       .choices([...APPROVAL_POLICIES]))
     .option('--add-dir <path>', 'allow an additional physical absolute directory under workspace-write (repeatable)',
       (value: string, previous?: string[]) => [...previous ?? [], value])
+    .addOption(new Option('--backend <backend>', 'Zerobounds backend to ask for (staff only)').choices(['auto', 'gpu', 'tinker']))
     .argument('[task...]', 'the task text; multiple words are joined by spaces, and `-` reads stdin')
     .addHelpText('after', `
 Examples:
@@ -73,6 +76,9 @@ Examples:
                                                         grant shared Git metadata for this task
 `)
 }
+
+/** Options that take a value, so their operand is never mistaken for `--json`. */
+const OPERAND_FLAGS = new Set(['--session-id', '--permission-mode', '--approval-policy', '--add-dir', '--backend'])
 
 /**
  * Whether the raw invocation asks for the machine-readable stream. The scan
@@ -86,7 +92,7 @@ function jsonRequested(argv: readonly string[]): boolean {
     const argument = argv[index]
     if (argument === '--') return false
     if (argument === '--json') return true
-    if (argument === '--session-id' || argument === '--permission-mode' || argument === '--approval-policy' || argument === '--add-dir') index += 1
+    if (argument !== undefined && OPERAND_FLAGS.has(argument)) index += 1
   }
   return false
 }
@@ -132,6 +138,7 @@ export function apply(ctx: Context): void {
       permissionMode?: string
       approvalPolicy?: ApprovalPolicy
       addDir?: string[]
+      backend?: 'auto' | 'gpu' | 'tinker'
     }>()
     // A SessionId is opaque, so whitespace is part of the identity: validate
     // emptiness on the trimmed value but hand the runner the exact string.
@@ -152,6 +159,7 @@ export function apply(ctx: Context): void {
       ...options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode.trim() },
       ...options.approvalPolicy === undefined ? {} : { approvalPolicy: options.approvalPolicy },
       ...options.addDir === undefined ? {} : { additionalWritableRoots: [...new Set(options.addDir)] },
+      ...options.backend === undefined ? {} : { backend: options.backend },
     } satisfies HeadlessStartupValues)
   })
   parseCmdline(ctx, program)
