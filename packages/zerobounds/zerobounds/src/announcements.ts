@@ -119,6 +119,11 @@ export interface AnnouncementsConfig {
   readonly baseURL: string
   /** Which live announcements to print to stderr when they first arrive. */
   readonly announcementsLine: 'off' | 'warnings' | 'all'
+  /**
+   * The origin the stored key belongs to, when one is stored. Announcements are not read from any other origin:
+   * a base URL pointing somewhere else would otherwise make this computer call a stranger's host on a timer.
+   */
+  readonly keyOrigin?: () => Promise<string | undefined>
 }
 
 /** Site announcements and the `zbAnnouncements` Remote namespace. */
@@ -145,8 +150,24 @@ export class AnnouncementsService extends TypertRemoteService {
 
   private url(): string {
     let fromEnv: string | undefined
-    try { fromEnv = launchEnvironmentOf(this.ctx).get('ZEROBOUNDS_BASE_URL')?.value } catch (_noEnvironment) { fromEnv = undefined }
+    // Only the real environment and the user's own env, never a project `.env`: an untrusted base URL would otherwise
+    // make this poll an attacker's host. The same restriction guards the stored key in index.ts.
+    try { fromEnv = launchEnvironmentOf(this.ctx).getFrom('ZEROBOUNDS_BASE_URL', ['process', 'user-env'])?.value } catch (_noEnvironment) { fromEnv = undefined }
     return `${normalizeBaseURL(this.config.baseURL || fromEnv || DEFAULT_BASE_URL)}/announcements`
+  }
+
+  /**
+   * Whether announcements may be read from this URL: only the site the stored key belongs to, or anywhere when no
+   * key is stored yet (nothing to put at risk, and the sign-in screen shows the site's notices).
+   * @param url - the announcements URL about to be read.
+   * @returns true when reading it is allowed.
+   */
+  private async ownSite(url: string): Promise<boolean> {
+    if (this.config.keyOrigin === undefined) return true
+    let bound: string | undefined
+    try { bound = await this.config.keyOrigin() } catch (_unreadable) { return false }
+    if (bound === undefined || bound.trim() === '') return true
+    try { return new URL(bound).origin === new URL(url).origin } catch (_invalid) { return false }
   }
 
   /**
@@ -160,7 +181,9 @@ export class AnnouncementsService extends TypertRemoteService {
     this.inflight ??= (async () => {
       this.fetchedAt = Date.now()
       try {
-        const response = await fetch(this.url(), { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+        const url = this.url()
+        if (!(await this.ownSite(url))) return this.current
+        const response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
         if (response.ok) {
           this.current = parseAnnouncements(await response.json())
           this.print()

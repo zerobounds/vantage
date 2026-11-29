@@ -829,7 +829,11 @@ export class ZeroboundsService extends TypertRemoteService {
  */
 export function apply(ctx: Context, config: Config): void {
   ctx.plugin(ZeroboundsService, config)
-  ctx.plugin(AnnouncementsService, config)
+  // Announcements are read only from the site the stored key belongs to; see AnnouncementsConfig.keyOrigin.
+  ctx.plugin(AnnouncementsService, {
+    ...config,
+    keyOrigin: async () => (await storedKey(credentialRef(config.apiKeyEnv)))?.origin,
+  })
 }
 
 export { AnnouncementsService, announcementLine, cleanServerText, parseAnnouncements, safeLink } from './announcements.ts'
