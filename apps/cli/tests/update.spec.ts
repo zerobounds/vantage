@@ -284,6 +284,17 @@ describe('key rotation', () => {
     expect(applyKeyDocuments(sealed, [keysDocument({ serial: 1, threshold: 1, release: [attacker], timestamp: [ts] }, svc.release, backup, attacker)], 'vantage').serial).toBe(1)
   })
 
+  it('fetches the new key set before checking a snapshot signed by a rotated-in release key (timestamp key unchanged)', async () => {
+    const svc = service()
+    const sealed = keySetOf({ release: [svc.release.b64], timestamp: [svc.timestamp.b64] })
+    const next = keypair()
+    const rotation = keysDocument({ serial: 1, threshold: 1, release: [next], timestamp: [svc.timestamp] }, svc.release, next)
+    const rotatedService = { release: next, timestamp: svc.timestamp, keys: sealed }
+    const c = client(rotatedService)
+    expect((await c.read(served(rotatedService, [{ version: '1.0.0' }], { serial: 5, keys: 1 }), 'stable', [rotation])).serial).toBe(5)
+    expect(c.requests.filter(url => url.endsWith('/v1/keys'))).toHaveLength(1)
+  })
+
   it('refuses a feed announcing a key set the service does not provide', async () => {
     const svc = service()
     await expect(client(svc).read(served(svc, [{ version: '1.0.0' }], { keys: 2 }))).rejects.toThrow(/announces key set 2/u)

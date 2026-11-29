@@ -94,7 +94,7 @@ export class UpdateVerificationError extends Error {
    * @param message - what failed.
    * @param code - machine-readable reason for the failures that trigger a key refresh.
    */
-  constructor(message: string, readonly code?: 'unpinned' | 'unpinned-timestamp') {
+  constructor(message: string, readonly code?: 'unpinned' | 'unpinned-timestamp' | 'keys-behind') {
     super(message)
   }
 }
@@ -702,6 +702,10 @@ export function openFeed(
   if (header.product !== expected.product || header.channel !== expected.channel || header.document !== 'feed') {
     throw new UpdateVerificationError(`update: the timestamp is for ${header.product} ${header.channel} ${header.document}, not ${expected.product} ${expected.channel} feed`)
   }
+  // A newer key set first: the snapshot inside may already be signed by a rotated-in release key.
+  if (header.keys > keys.serial) {
+    throw new UpdateVerificationError(`update: the feed announces key set ${header.keys}, but this computer knows only ${keys.serial}`, 'keys-behind')
+  }
   const feed = parseFeed(verifySignedDocument(inner, keys.release), expected)
   if (feed.serial !== header.snapshot) throw new UpdateVerificationError(`update: the timestamp names serial ${header.snapshot}, but the feed is serial ${feed.serial}`)
   const now = (trust.now ?? Date.now)()
@@ -771,12 +775,9 @@ export async function fetchFeed(options: {
     try {
       opened = openFeed(document, options, keys, options.trust)
     } catch (error) {
-      if (error instanceof UpdateVerificationError && error.code === 'unpinned-timestamp' && await refresh()) continue
+      const code = error instanceof UpdateVerificationError ? error.code : undefined
+      if ((code === 'unpinned-timestamp' || code === 'keys-behind') && await refresh()) continue
       throw error
-    }
-    if (opened.header.keys > keys.serial) {
-      if (await refresh()) continue
-      throw new UpdateVerificationError(`update: the feed announces key set ${opened.header.keys}, but the service provides only ${keys.serial}`)
     }
     options.trust.floor.raise(opened.feed.serial)
     return opened.feed
