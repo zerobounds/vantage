@@ -58,7 +58,7 @@ beforeEach(async () => {
   await ctx.plugin(WebRuntime, { fetchProvider: WebFetchLocal.LOCAL_FETCH_PROVIDER_ID })
   // Provider cap generous so the tool returns a large formatted result; the
   // policy cap is what triggers the spill (the Agent Note's separation of concerns).
-  await ctx.plugin(WebFetchLocal, { maxBodyChars: 500_000 })
+  await ctx.plugin(WebFetchLocal, { maxBodyChars: 500_000, allowPrivateAddresses: true })
   await ctx.plugin(LocalSpillStore, { root: spillRoot })
   await ctx.plugin(SpillPolicy, { maxInlineTokens: MAX_INLINE_TOKENS })
   await ctx.plugin(ToolWeb)

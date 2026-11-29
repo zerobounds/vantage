@@ -40,6 +40,11 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /**
+   * Also fetch loopback, private, link-local, CGNAT and ULA addresses. Off by default: a prompt-injected
+   * model must not reach this computer's services, the local network, or a cloud metadata endpoint.
+   */
+  allowPrivateAddresses?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -48,6 +53,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().default(30_000),
   maxRedirects: z.number().default(5),
   userAgent: z.string().default(DEFAULT_USER_AGENT),
+  allowPrivateAddresses: z.boolean().default(false),
 })
 
 /** Complete config after schemastery applies every field default. */
@@ -89,6 +95,7 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: resolved.timeoutMs,
     maxRedirects: resolved.maxRedirects,
     userAgent: resolved.userAgent,
+    allowPrivateAddresses: resolved.allowPrivateAddresses,
   }
   ctx.web.registerFetchProvider(new HttpFetchProvider(limits))
 }

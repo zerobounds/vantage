@@ -15,6 +15,7 @@ import {
   validateFetchUrl,
   WEB_FETCH_MAX_URL_LENGTH,
 } from '../src/policy.ts'
+import { isPublicAddress, pinnedLookup } from '../src/destination.ts'
 
 const limits: HttpFetchLimits = {
   maxResponseBytes: 5_000_000,
@@ -22,6 +23,7 @@ const limits: HttpFetchLimits = {
   timeoutMs: 5_000,
   maxRedirects: 5,
   userAgent: 'test-agent/1.0',
+  allowPrivateAddresses: true,
 }
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void
@@ -502,11 +504,45 @@ describe('HttpFetchProvider body cancellation on error paths', () => {
   })
 })
 
+describe('public destinations only (audit M3)', () => {
+  const strict = () => new HttpFetchProvider({ ...limits, allowPrivateAddresses: false })
+
+  it.each([
+    'http://127.0.0.1/admin', 'http://localhost/', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.1/',
+    'http://100.64.0.1/', 'http://192.168.1.1/', 'http://[::1]/', 'http://[fd00::1]/', 'http://[fe80::1]/',
+    'http://[::ffff:127.0.0.1]/', 'http://0.0.0.0/', 'http://224.0.0.1/', 'http://2130706433/',
+  ])('refuses %s before connecting', async (url) => {
+    await expect(strict().fetch({ url })).rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
+  })
+
+  it('refuses the local test server, and a redirect from a public name cannot reach it either', async () => {
+    let hits = 0
+    handler = (_req, res) => { hits += 1; res.writeHead(200, { 'content-type': 'text/plain' }).end('internal-only') }
+    await expect(strict().fetch({ url: `${base}/` })).rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
+    expect(hits).toBe(0)
+  })
+
+  it('classifies addresses', () => {
+    for (const address of ['127.0.0.1', '10.1.2.3', '172.31.0.1', '192.168.0.1', '169.254.169.254', '100.127.255.255', '::1', '::', 'fc00::1', 'fe80::1', '::ffff:8.8.8.8', 'ff02::1']) {
+      expect(isPublicAddress(address)).toBe(false)
+    }
+    for (const address of ['8.8.8.8', '1.1.1.1', '172.32.0.1', '2606:4700:4700::1111']) expect(isPublicAddress(address)).toBe(true)
+  })
+
+  it('pins the connection to the checked addresses', () => {
+    const lookup = pinnedLookup([{ address: '93.184.216.34', family: 4 }])
+    const answers: unknown[] = []
+    lookup('rebound.example', {}, (...args: unknown[]) => { answers.push(args) })
+    lookup('rebound.example', { all: true }, (...args: unknown[]) => { answers.push(args) })
+    expect(answers).toEqual([[null, '93.184.216.34', 4], [null, [{ address: '93.184.216.34', family: 4 }]]])
+  })
+})
+
 describe('web-fetch-http plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
-    const fiber = await ctx.plugin(fetchPlugin, {})
+    const fiber = await ctx.plugin(fetchPlugin, { allowPrivateAddresses: true })
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .resolves.toMatchObject({ statusCode: 200 })
     await fiber.dispose()
@@ -556,7 +592,7 @@ describe('web-fetch-http plugin registration', () => {
   it('accepts maxRedirects: 0 (follow no redirects) as valid config', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
-    const fiber = await ctx.plugin(fetchPlugin, { maxRedirects: 0 })
+    const fiber = await ctx.plugin(fetchPlugin, { maxRedirects: 0, allowPrivateAddresses: true })
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .resolves.toMatchObject({ statusCode: 200 })
     await fiber.dispose()
