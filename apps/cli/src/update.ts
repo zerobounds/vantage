@@ -176,7 +176,7 @@ export async function applyUpdate(
         `${config.product}-cli/${config.version} (${process.platform}; ${process.arch})`)
       await rm(stage, { recursive: true, force: true })
       await mkdir(stage, { recursive: true })
-      await promisify(execFile)('tar', [artifact.name.endsWith('.zip') ? '-xf' : '-xzf', temporary, '-C', stage], { windowsHide: true })
+      await promisify(execFile)('tar', ['--no-same-owner', artifact.name.endsWith('.zip') ? '-xf' : '-xzf', temporary, '-C', stage], { windowsHide: true })
       const entries = await readdir(stage)
       const top = entries.length === 1 ? join(stage, entries[0] as string) : undefined
       const launcher = process.platform === 'win32' ? `${config.command}.cmd` : config.command
