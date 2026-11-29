@@ -45,7 +45,11 @@ const DESKTOP_UPLOAD_CREDENTIAL_ENV_NAMES = new Set([
 ])
 
 /** Private workspace packages the Desktop runtime needs that no release family packs. */
-const ZEROBOUNDS_PRIVATE_PACKAGES = ['apps/cli', 'packages/zerobounds/zerobounds', 'packages/zerobounds/client-ui-zerobounds'] as const
+const ZEROBOUNDS_PRIVATE_PACKAGES = [
+  'apps/cli', 'packages/zerobounds/zerobounds', 'packages/zerobounds/client-ui-zerobounds',
+  'packages/memory/memory', 'packages/memory/tool-memory', 'packages/memory/client-ui-memory',
+  'packages/guard/agent-pacing',
+] as const
 
 /**
  * Local Linux packaging settings: the process environment with Zerobounds defaults and no signing,
@@ -53,7 +57,8 @@ const ZEROBOUNDS_PRIVATE_PACKAGES = ['apps/cli', 'packages/zerobounds/zerobounds
  * @returns environment for the Linux packaging subprocesses.
  */
 function linuxPackageEnvironment(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:DOWNLOAD_|DSH_DESKTOP_(?:AUTO_UPDATE_ENV|MANDATORY_UPDATE_)|(?:WIN_)?CSC_|APPLE_)/u.test(name)))
+  const excluded = /^(?:DOWNLOAD_|DSH_DESKTOP_(?:AUTO_UPDATE_ENV|MANDATORY_UPDATE_)|(?:WIN_)?CSC_|APPLE_)/u
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !excluded.test(name)))
 }
 
 /** `--build-version` value that numbers a build after the ones already taken. */
