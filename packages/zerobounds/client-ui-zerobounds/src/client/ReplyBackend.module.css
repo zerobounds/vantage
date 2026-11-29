@@ -1,0 +1,6 @@
+/* Sits in the reply's action row, after the icon buttons. */
+.root {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 4px;
+}

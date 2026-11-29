@@ -266,6 +266,6 @@ export class SessionBudgets {
         concurrent: configured(this.limits.maxConcurrent),
       },
     }
-    return { ...base, line: meterLine(base) }
+    return { ...base, line: meterLine(base), limitText: limitLabel(base.limits) }
   }
 }

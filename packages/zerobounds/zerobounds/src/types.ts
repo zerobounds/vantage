@@ -168,6 +168,8 @@ export interface ZeroboundsSessionMeter {
   readonly limits: { readonly promptTokens: number | null; readonly requests: number | null; readonly concurrent: number | null }
   /** The counts in one line, e.g. `1.2M tokens in 34 requests`. */
   readonly line: string
+  /** Where the chat pauses, e.g. `20M tokens or 1,500 requests`; null without a limit. */
+  readonly limitText: string | null
 }
 
 /** What the Web UI shows for one Session: the meter and the chosen backend. */
