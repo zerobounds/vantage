@@ -3,11 +3,11 @@
  * and the in-app sign-in. Every value comes from the Host (`zerobounds`
  * Remote namespace); the API key itself never reaches the browser.
  */
-import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { isSitePage } from './site.ts'
 import type {
-  ZeroboundsAccount, ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsUsageSnapshot,
-  ZeroboundsUseResetResult,
+  ZeroboundsAccount, ZeroboundsBackend, ZeroboundsModelBackends, ZeroboundsSaveKeyResult, ZeroboundsSessionView,
+  ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsUsageSnapshot, ZeroboundsUseResetResult,
 } from '@deepseek-ai/dsh-zerobounds/types'
 
 /** A Remote call's envelope. */
@@ -24,6 +24,9 @@ export interface ZeroboundsRemote {
   cancelSignIn(): Promise<RemoteResult<ZeroboundsSignInView | null>>
   saveKey(value: string): Promise<RemoteResult<ZeroboundsSaveKeyResult>>
   useReset(): Promise<RemoteResult<ZeroboundsUseResetResult>>
+  session(sessionId: string): Promise<RemoteResult<ZeroboundsSessionView>>
+  setBackend(sessionId: string, backend: ZeroboundsBackend): Promise<RemoteResult<ZeroboundsSessionView>>
+  modelBackends(): Promise<RemoteResult<ZeroboundsModelBackends>>
 }
 
 /** A window this page opened and may still point somewhere (a browser tab). */
@@ -67,6 +70,10 @@ export class ZeroboundsController {
   private accountInflight = false
   private configured: boolean | undefined
   private signInTimer: unknown
+  private readonly chats = new Map<string, { store: SnapshotStore<ZeroboundsSessionView | null>; inflight: boolean }>()
+  /** Where each model can run; read once a staff account is known. */
+  readonly modelBackends = createSnapshotStore<ZeroboundsModelBackends | null>(null)
+  private backendsRead = false
 
   /**
    * @param remote - the Host's `zerobounds` namespace.
@@ -118,6 +125,62 @@ export class ZeroboundsController {
       if (snapshot.configured) this.readAccount()
     }
     this.configured = snapshot.configured
+  }
+
+  /**
+   * One chat's meter and backend (a sub-agent Session shows its top-level chat's).
+   * @param sessionId - the Session shown.
+   * @returns its store; null until the Host answers.
+   */
+  chat(sessionId: string): SnapshotStore<ZeroboundsSessionView | null> {
+    let entry = this.chats.get(sessionId)
+    if (entry === undefined) {
+      entry = { store: createSnapshotStore<ZeroboundsSessionView | null>(null), inflight: false }
+      this.chats.set(sessionId, entry)
+    }
+    return entry.store
+  }
+
+  /**
+   * Re-read one chat's meter.
+   * @param sessionId - the Session shown.
+   */
+  readChat(sessionId: string): void {
+    const store = this.chat(sessionId)
+    const entry = this.chats.get(sessionId)
+    if (this.stopped || entry === undefined || entry.inflight) return
+    entry.inflight = true
+    this.remote.session(sessionId).then((result) => {
+      // An older Host without `session` answers an error: show no meter.
+      if (!this.stopped && result.ok) store.set(result.value)
+    }).catch((error: unknown) => { console.warn('[zerobounds] chat meter unavailable:', error) })
+      .finally(() => { entry.inflight = false })
+  }
+
+  /**
+   * Choose the backend a chat asks for (staff).
+   * @param sessionId - the Session shown.
+   * @param backend - auto, gpu or tinker.
+   * @returns null when saved, else why not.
+   */
+  async setBackend(sessionId: string, backend: ZeroboundsBackend): Promise<string | null> {
+    try {
+      const result = await this.remote.setBackend(sessionId, backend)
+      if (!result.ok) return "Couldn't change the backend. Try again."
+      if (!this.stopped) this.chat(sessionId).set(result.value)
+      return null
+    } catch (_disconnected) {
+      return "Couldn't reach Harness. Check that it's still running, then try again."
+    }
+  }
+
+  /** Read where each model can run, once per page (staff only see it). */
+  readModelBackends(): void {
+    if (this.stopped || this.backendsRead) return
+    this.backendsRead = true
+    this.remote.modelBackends().then((result) => {
+      if (!this.stopped && result.ok) this.modelBackends.set(result.value)
+    }).catch(() => { this.backendsRead = false })
   }
 
   /** Revoke the stored key (keys from sign-in) and remove it from this computer. */

@@ -47,6 +47,8 @@ export interface StreamOutcome {
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; estimated?: boolean }
   model?: string
   conversationEnded: boolean
+  /** Set once the server sent `[DONE]`: the reply is complete even if the body has not closed yet. */
+  done?: boolean
 }
 
 interface ToolState { block: number; id: ToolCallId; name: string; args: string }
@@ -65,7 +67,7 @@ export async function* translate(events: AsyncIterable<string>, outcome: StreamO
   let finish: string | undefined
   let done = false
   for await (const data of events) {
-    if (data.trim() === '[DONE]') { done = true; break }
+    if (data.trim() === '[DONE]') { done = true; outcome.done = true; break }
     let chunk: Record<string, unknown>
     try { chunk = JSON.parse(data) as Record<string, unknown> } catch (_invalidJson) {
       throw new LlmError('Zerobounds stream contained invalid JSON', 'MALFORMED_RESPONSE')
@@ -121,6 +123,7 @@ export async function* translate(events: AsyncIterable<string>, outcome: StreamO
     }
     if (typeof choice.finish_reason === 'string') finish = choice.finish_reason
   }
+  if (finish !== undefined) outcome.done = true
   if (!done && finish === undefined) throw new LlmError('The Zerobounds stream closed before the reply finished', 'STREAM_CLOSED')
   const ends: { index: number; block: ContentBlock }[] = []
   if (reasoning !== undefined) ends.push({ index: reasoning.block, block: { type: 'reasoning', text: reasoning.text } })
@@ -147,4 +150,31 @@ export async function* translate(events: AsyncIterable<string>, outcome: StreamO
     ? { kind: 'max-tokens' }
     : tools.size > 0 || finish === 'tool_calls' ? { kind: 'tool-calls' } : { kind: 'stop' }
   yield { type: 'finish', reason }
+}
+
+/**
+ * Read what is left of a finished reply's body so the connection closes
+ * normally instead of looking like a hang-up to the server. Stops after
+ * `graceMs`, then cancels the body; never throws.
+ * @param body - the response body, no longer locked by a reader.
+ * @param graceMs - how long to wait for the server to close the body.
+ * @returns once the body has closed or been cancelled.
+ */
+export async function drainBody(body: ReadableStream<Uint8Array>, graceMs: number): Promise<void> {
+  let reader: ReadableStreamDefaultReader<Uint8Array>
+  try { reader = body.getReader() } catch (_lockedOrClosed) { return }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<'late'>((resolve) => { timer = setTimeout(() => { resolve('late') }, graceMs) })
+  try {
+    while (true) {
+      const next = await Promise.race([reader.read(), late])
+      if (next === 'late') { await reader.cancel().catch(() => undefined); return }
+      if (next.done) return
+    }
+  } catch (_bodyFailed) {
+    // The reply already finished; a late transport error changes nothing.
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    try { reader.releaseLock() } catch (_released) { /* already released */ }
+  }
 }

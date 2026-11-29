@@ -264,6 +264,8 @@ export interface WireModel {
   readonly usage_weight?: number
   readonly context_window?: number
   readonly max_output_tokens?: number
+  /** Staff only: where the model can run, e.g. `["tinker"]` or `["tinker", "gpu"]`. */
+  readonly backends?: readonly string[]
 }
 
 /** One session from `GET /sessions`. */
@@ -282,6 +284,7 @@ export interface WireMe {
   readonly name: string | null
   readonly email: string
   readonly key: { readonly name: string; readonly prefix: string; readonly expires_at: string | null }
+  readonly staff?: boolean
 }
 
 /**
@@ -312,6 +315,7 @@ export async function fetchAccount(connection: ZeroboundsConnection, signal?: Ab
     name: name.length > 0 ? name : null,
     email: terminalSafe(email),
     key: { name: terminalSafe(text(key.name) ?? ''), prefix: terminalSafe(text(key.prefix) ?? ''), expiresAt: text(key.expires_at) },
+    staff: me.staff === true,
   }
 }
 

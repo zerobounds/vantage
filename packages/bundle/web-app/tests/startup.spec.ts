@@ -115,6 +115,14 @@ describe('web command-line provider', () => {
     expect(observed.exits).toEqual([])
   })
 
+  it('publishes --backend for the Zerobounds row and rejects an unknown one', async () => {
+    const { values } = await bootProvider(['--backend', 'tinker'])
+    expect(values).toMatchObject({ backend: 'tinker' })
+    const rejected = await bootProvider(['--backend', 'cpu'])
+    expect(rejected.values).toBeUndefined()
+    expect(rejected.observed.exits).toEqual([1])
+  })
+
   // The webserver suite owns the wildcard spellings; the CLI only has to
   // refuse them by address value before any consumer activates.
   it.each(['0.0.0.0', '::ffff:0.0.0.0'])('rejects wildcard --host %s before activating consumers', async (host) => {

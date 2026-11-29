@@ -45,10 +45,13 @@
 - id: deepseek-account
   disabled: true
 
-# Zerobounds: per-turn token counts, the usage status line and 80%/95%
-# warnings go to stderr after each turn; stdout keeps only the answer. Of the
-# site announcements only a live warning is printed (one stderr line).
+# Zerobounds: per-turn token counts, the usage status line, this chat's meter
+# and 80%/95% warnings go to stderr after each turn; stdout keeps only the
+# answer. Of the site announcements only a live warning is printed (one stderr
+# line). `--backend` picks the backend (staff only).
 - id: zerobounds
+  inject: [headlessStartup]
   config:
     statusLine: stderr
     announcementsLine: warnings
+    backend: !!js ctx.headlessStartup.backend ?? 'auto'

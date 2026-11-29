@@ -32,6 +32,8 @@ export interface WireRequest {
   max_tokens?: number
   temperature?: number
   stop?: string[]
+  /** Staff only: which backend answers; omitted for automatic. */
+  backend?: 'gpu' | 'tinker'
   tools?: { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }[]
 }
 
@@ -64,9 +66,10 @@ function wireArguments(raw: string): string {
  * @param options - provider-neutral request.
  * @param defaultEffort - effort used when the request names none.
  * @param replayReasoning - send earlier reasoning back as `reasoning_content`.
+ * @param backend - the chosen backend; `auto` (the default) sends no `backend` field.
  * @returns the JSON body.
  */
-export function serialize(options: GenerateOptions<string>, defaultEffort: string, replayReasoning: boolean): WireRequest {
+export function serialize(options: GenerateOptions<string>, defaultEffort: string, replayReasoning: boolean, backend: 'auto' | 'gpu' | 'tinker' = 'auto'): WireRequest {
   const messages: WireMessage[] = []
   if (options.system !== undefined && options.system.length > 0) messages.push({ role: 'system', content: options.system })
   const history: readonly RequestMessage[] = options.messages
@@ -130,6 +133,7 @@ export function serialize(options: GenerateOptions<string>, defaultEffort: strin
     ...options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens },
     ...options.temperature === undefined ? {} : { temperature: options.temperature },
     ...options.stop === undefined || options.stop.length === 0 ? {} : { stop: options.stop },
+    ...backend === 'auto' ? {} : { backend },
     ...tools === undefined || tools.length === 0 ? {} : { tools },
   }
 }

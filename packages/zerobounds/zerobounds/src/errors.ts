@@ -67,7 +67,18 @@ export function llmErrorOf(error: unknown): LlmError {
       return make(`You've used all of ${windowName(body.window, code)}. ${resetSentence(body.resets_at)}${banked}`, 'QUOTA')
     }
     case 'rate_limit_exceeded': return make('Zerobounds rate limit reached (120 calls a minute). Waiting before retrying.', 'RATE_LIMIT')
-    case 'too_many_running': return make('Too many Zerobounds replies are running at once (at most 4 with limits). Waiting before retrying.', 'RATE_LIMIT')
+    case 'too_many_running': return make('Too many Zerobounds replies are running at once for this key. Waiting before retrying.', 'RATE_LIMIT')
+    case 'key_hourly_budget': {
+      const until = error.retryAfterMs === undefined ? null : untilLabel(new Date(Date.now() + error.retryAfterMs).toISOString())
+      const at = error.retryAfterMs === undefined ? null : utcLabel(new Date(Date.now() + error.retryAfterMs).toISOString())
+      const when = until === null ? 'It frees up within the hour.' : `It frees up in ${until} (${at}).`
+      // Not retried: waiting out the hour inside a reply would hold the chat for no visible reason.
+      const { providerRetryAfterMs: _notRetried, ...rest } = options
+      return new LlmError(`This key has used its hourly token budget. ${when}`, 'QUOTA', rest)
+    }
+    case 'backend_not_allowed': return make('Only Zerobounds staff can choose the backend. Set it back to Auto.', 'INVALID_REQUEST')
+    case 'backend_unavailable':
+      return make("This model isn't on our GPUs right now. Pick Auto or Tinker as the backend.", 'MODEL_UNSUPPORTED')
     case 'capacity_starting': {
       const wait = error.retryAfterMs === undefined ? '' : ` Retrying in ${Math.ceil(error.retryAfterMs / 1000)}s.`
       return make(`The Zerobounds GPUs are warming up (capacity_starting).${wait}`, 'SERVER')

@@ -218,8 +218,11 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'sessionFeedback/record': 'owner-only', // owner command feedback
   'zerobounds/account': 'owner-only', // owner Zerobounds profile (name, email, key name)
   'zerobounds/cancelSignIn': 'owner-only', // owner Zerobounds sign-in
+  'zerobounds/modelBackends': 'owner-only', // owner (staff) model backends
   'zerobounds/refresh': 'owner-only', // owner Zerobounds account usage
   'zerobounds/saveKey': 'owner-only', // owner stores a Zerobounds API key
+  'zerobounds/session': 'owner-only', // owner chat meter and backend
+  'zerobounds/setBackend': 'owner-only', // owner (staff) picks a chat's backend
   'zerobounds/signIn': 'owner-only', // owner Zerobounds sign-in
   'zerobounds/signInState': 'owner-only', // owner Zerobounds sign-in
   'zerobounds/signOut': 'owner-only', // owner removes the Zerobounds key

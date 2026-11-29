@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-zerobounds/format
  */
 
-import type { ZeroboundsTurnUsage, ZeroboundsUsageLevel, ZeroboundsUsageSnapshot, ZeroboundsUsageWindow } from './types.ts'
+import type { ZeroboundsSessionMeter, ZeroboundsTurnUsage, ZeroboundsUsageLevel, ZeroboundsUsageSnapshot, ZeroboundsUsageWindow } from './types.ts'
 
 /** Default warning thresholds in percent used: warn, then critical. */
 export const DEFAULT_THRESHOLDS: readonly [number, number] = [80, 95]
@@ -207,4 +207,65 @@ export function usageReport(snapshot: ZeroboundsUsageSnapshot, now: number = Dat
   if (snapshot.warning !== null) lines.push(`  Warning        ${snapshot.warning}`)
   lines.push('  Tokens are prompt plus reply, multiplied by the model\'s usage weight.')
   return lines.join('\n')
+}
+
+/**
+ * Compact token count: `950`, `12K`, `1.2M`.
+ * @param n - tokens.
+ * @returns the label.
+ */
+export function compactTokens(n: number): string {
+  if (n < 1000) return String(Math.round(n))
+  if (n < 1_000_000) return `${Math.round(n / 100) / 10}K`.replace(/\.0K$/u, 'K')
+  return `${Math.round(n / 100_000) / 10}M`.replace(/\.0M$/u, 'M')
+}
+
+/**
+ * Short name of a backend from `X-ZB-Served-By`.
+ * @param servedBy - e.g. `gpu:dedicated`, `tinker`, `tinker:fallback`.
+ * @returns `GPU`, `Tinker`, or the raw value.
+ */
+export function backendName(servedBy: string): string {
+  if (servedBy === 'gpu' || servedBy.startsWith('gpu:')) return 'GPU'
+  if (servedBy === 'tinker' || servedBy.startsWith('tinker:')) return 'Tinker'
+  return servedBy
+}
+
+/**
+ * Requests per backend, e.g. `GPU 30, Tinker 4 (2 fallback)`.
+ * @param servedBy - reply counts by `X-ZB-Served-By` value.
+ * @returns the split, or an empty string when no reply said which backend answered.
+ */
+export function backendSplit(servedBy: Readonly<Record<string, number>>): string {
+  const totals = new Map<string, number>()
+  let fallback = 0
+  for (const [value, count] of Object.entries(servedBy)) {
+    const label = backendName(value)
+    totals.set(label, (totals.get(label) ?? 0) + count)
+    if (value === 'tinker:fallback') fallback += count
+  }
+  return [...totals].map(([label, count]) => `${label} ${count}${label === 'Tinker' && fallback > 0 ? ` (${fallback} fallback)` : ''}`).join(', ')
+}
+
+/**
+ * One line for a session's meter, e.g. `1.2M tokens in 34 requests (GPU 30, Tinker 4)`.
+ * @param meter - the session's counts.
+ * @returns the line.
+ */
+export function meterLine(meter: Pick<ZeroboundsSessionMeter, 'requests' | 'promptTokens' | 'completionTokens' | 'servedBy'>): string {
+  const split = backendSplit(meter.servedBy)
+  return `${compactTokens(meter.promptTokens + meter.completionTokens)} tokens in ${grouped(meter.requests)} request${meter.requests === 1 ? '' : 's'}`
+    + (split === '' ? '' : ` (${split})`)
+}
+
+/**
+ * The limit a session pauses at, e.g. `20M tokens or 1,500 requests`.
+ * @param limits - the session's current allowance.
+ * @returns the wording, or null when the session has no limit.
+ */
+export function limitLabel(limits: ZeroboundsSessionMeter['limits']): string | null {
+  const parts: string[] = []
+  if (limits.promptTokens !== null) parts.push(`${compactTokens(limits.promptTokens)} tokens`)
+  if (limits.requests !== null) parts.push(`${grouped(limits.requests)} requests`)
+  return parts.length === 0 ? null : parts.join(' or ')
 }

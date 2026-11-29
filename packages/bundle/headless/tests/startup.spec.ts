@@ -173,6 +173,14 @@ describe('headless command-line provider', () => {
     expect(task).toMatchObject({ permissionMode: 'workspace-write', additionalWritableRoots: [directory], task: 'do it' })
   })
 
+  it('accepts a Zerobounds backend and rejects an unknown one', async () => {
+    const { task } = await bootStartup(['--backend', 'gpu', 'do it'])
+    expect(task).toMatchObject({ backend: 'gpu', task: 'do it' })
+    const rejected = await bootStartup(['--backend', 'cpu', 'do it'])
+    expect(rejected.task).toBeUndefined()
+    expect(rejected.observed.exits).toEqual([1])
+  })
+
   it.each([
     ['--permission-mode', ' '],
     ['--add-dir', 'relative'],
@@ -185,7 +193,7 @@ describe('headless command-line provider', () => {
     expect(JSON.parse(observed.out)).toMatchObject({ type: 'error' })
   })
 
-  it.each(['--add-dir', '--permission-mode', '--approval-policy'])('does not treat an operand of %s as the JSON flag', async (option) => {
+  it.each(['--add-dir', '--permission-mode', '--approval-policy', '--backend'])('does not treat an operand of %s as the JSON flag', async (option) => {
     const { observed } = await bootStartup([option, '--json', 'do it'])
     expect(observed.out).not.toContain('"type":"error"')
   })

@@ -17,6 +17,7 @@ afterEach(cleanup)
 const ACCOUNT: ZeroboundsAccount = {
   name: 'Ada Lovelace', email: 'ada@example.com',
   key: { name: 'Harness on laptop', prefix: 'zbt_signin_a', expiresAt: '2027-11-28T12:00:00.000Z' },
+  staff: false,
 }
 const hours = (n: number) => new Date(Date.now() + n * 3_600_000).toISOString()
 const usageWindow = (limit: number, used: number, resetsAt: string | null): ZeroboundsUsageWindow => ({
@@ -43,6 +44,9 @@ function remote(overrides: Partial<ZeroboundsRemote> = {}): ZeroboundsRemote {
     signIn: () => ok(attempt({})), signInState: () => ok(null), cancelSignIn: () => ok(null),
     saveKey: () => ok({ ok: true, error: null, usage: USAGE }),
     useReset: () => ok({ ok: true, error: null, usage: { ...USAGE, resetCredits: 0 } }),
+    session: () => Promise.resolve({ ok: false as const, error: new Error('old Host') }),
+    setBackend: () => Promise.resolve({ ok: false as const, error: new Error('old Host') }),
+    modelBackends: () => ok({}),
     ...overrides,
   }
 }

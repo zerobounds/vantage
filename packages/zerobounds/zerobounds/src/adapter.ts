@@ -12,11 +12,13 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import { zbFetch, zbJson, ZeroboundsApiError } from './api.ts'
 import type { WireModel, ZeroboundsConnection } from './api.ts'
+import type { SessionBudgets } from './budget.ts'
 import { llmErrorOf } from './errors.ts'
 import { serialize } from './serialize.ts'
 import type { SessionLinks } from './sessions.ts'
-import { sseData, translate } from './stream.ts'
+import { drainBody, sseData, translate } from './stream.ts'
 import type { StreamOutcome } from './stream.ts'
+import type { ZeroboundsBackend, ZeroboundsModelBackends } from './types.ts'
 import type { UsageState } from './usage.ts'
 
 /** The alias that always means the current default model. */
@@ -24,6 +26,52 @@ export const LATEST_MODEL = 'latest'
 
 const FALLBACK_CONTEXT = 262_144
 
+/** How long a finished reply's body may stay open before it is cancelled. */
+const DRAIN_GRACE_MS = 2000
+
+/** `too_many_running` waits handled here, outside the retry budget, and the longest single wait. */
+const BUSY_WAITS = 30
+const BUSY_MAX_WAIT_MS = 10_000
+const BUSY_DEFAULT_WAIT_MS = 2000
+
+/**
+ * Wait, or reject when the signal aborts.
+ * @param ms - delay.
+ * @param signal - cancellation.
+ * @returns after the delay.
+ */
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const reason = () => (signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+    if (signal.aborted) { reject(reason()); return }
+    const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve() }, ms)
+    const stop = () => { clearTimeout(timer); reject(reason()) }
+    signal.addEventListener('abort', stop, { once: true })
+  })
+}
+
+/**
+ * The `X-ZB-Served-By` value of a reply. The server sends it to staff only.
+ * @param headers - response headers.
+ * @returns e.g. `gpu:dedicated`, `tinker`, `tinker:fallback`; undefined when absent.
+ */
+export function servedByOf(headers: Headers): string | undefined {
+  const value = headers.get('x-zb-served-by')?.trim()
+  return value === undefined || value.length === 0 || value.length > 64 ? undefined : value
+}
+
+/**
+ * Who answered a stored reply, from its replay state.
+ * @param replayState - the assistant message source's `replayState`.
+ * @returns the `X-ZB-Served-By` value recorded with the reply, if any.
+ */
+export function servedByOfReplay(replayState: unknown): string | undefined {
+  if (typeof replayState !== 'object' || replayState === null) return undefined
+  const response = (replayState as { response?: unknown }).response
+  if (typeof response !== 'object' || response === null) return undefined
+  const servedBy = (response as { servedBy?: unknown }).servedBy
+  return typeof servedBy === 'string' ? servedBy : undefined
+}
 /** Everything the adapter reads per request. */
 export interface AdapterDependencies {
   readonly connection: () => ZeroboundsConnection
@@ -38,6 +86,12 @@ export interface AdapterDependencies {
   readonly links: SessionLinks
   /** Called after each reply so the owner can refresh `GET /usage` lazily. */
   readonly afterReply: () => void
+  /** Per-session meter, allowance and concurrency cap; absent counts nothing. */
+  readonly budget?: SessionBudgets
+  /** The top-level Session a (sub-agent) Session belongs to; absent treats every Session as top-level. */
+  readonly rootSession?: (sessionId: string) => string
+  /** The backend a top-level Session's requests ask for; absent is `auto`. */
+  readonly backend?: (rootSessionId: string | undefined) => ZeroboundsBackend
 }
 
 interface Catalog {
@@ -86,6 +140,22 @@ export class ZeroboundsAdapter extends LlmAdapter {
     return (await this.catalogLoad)?.models
   }
 
+  /**
+   * Where each model can run, from `GET /models` (staff accounts only see it).
+   * @returns backends per model id, with `latest` naming the default model's; empty when not known.
+   */
+  async modelBackends(): Promise<ZeroboundsModelBackends> {
+    const models = await this.models()
+    const out: Record<string, readonly string[]> = {}
+    for (const model of models ?? []) {
+      if (!Array.isArray(model.backends)) continue
+      const backends = model.backends.filter((value): value is string => typeof value === 'string')
+      out[model.id] = backends
+      if (model.default === true) out[LATEST_MODEL] = backends
+    }
+    return out
+  }
+
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     const models = await this.models()
     const defaultModel = models?.find(model => model.default === true)
@@ -105,7 +175,9 @@ export class ZeroboundsAdapter extends LlmAdapter {
 
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     const models = await this.models(signal)
-    const entry = model === LATEST_MODEL ? models?.find(candidate => candidate.default === true) : models?.find(candidate => candidate.id === model)
+    const entry = model === LATEST_MODEL
+      ? models?.find(candidate => candidate.default === true)
+      : models?.find(candidate => candidate.id === model)
     const efforts = (['off', 'low', 'high', 'max'] as const).map(id => ({
       id: brandString<ReasoningEffortId>(id),
       name: id === 'off' ? 'No thinking' : id === 'low' ? 'Low' : id === 'high' ? 'High' : 'Max',
@@ -126,7 +198,9 @@ export class ZeroboundsAdapter extends LlmAdapter {
 
   private async * generate(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
     const connection = this.deps.connection()
-    const body = serialize(options, this.deps.defaultEffort, this.deps.replayReasoning)
+    const harnessSession = options.sessionId === undefined ? undefined : String(options.sessionId)
+    const root = harnessSession === undefined ? undefined : this.deps.rootSession?.(harnessSession) ?? harnessSession
+    const body = serialize(options, this.deps.defaultEffort, this.deps.replayReasoning, this.deps.backend?.(root) ?? 'auto')
     const idle = new AbortController()
     const signal = options.signal === undefined ? idle.signal : AbortSignal.any([idle.signal, options.signal])
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -134,11 +208,16 @@ export class ZeroboundsAdapter extends LlmAdapter {
       if (timer !== undefined) clearTimeout(timer)
       timer = setTimeout(() => { idle.abort(new Error('idle')) }, this.deps.streamIdleTimeoutMs)
     }
-    const harnessSession = options.sessionId === undefined ? undefined : String(options.sessionId)
+    let release: (() => void) | undefined
+    let response: Response | undefined
+    const outcome: StreamOutcome = { conversationEnded: false }
     try {
+      // Waiting for the session's allowance or a free slot is not an idle stream.
+      if (root !== undefined && this.deps.budget !== undefined) release = await this.deps.budget.admit(root, options.signal)
       pulse()
-      let response: Response | undefined
-      for (let attempt = 0; response === undefined; attempt++) {
+      let relinked = false
+      let busy = 0
+      while (response === undefined) {
         const serverSession = this.deps.linkSessions && harnessSession !== undefined
           ? await this.deps.links.ensure(connection, harnessSession, signal)
           : undefined
@@ -149,9 +228,18 @@ export class ZeroboundsAdapter extends LlmAdapter {
           })
         } catch (error) {
           // A server session ended elsewhere (dashboard or /zb-rate) or deleted: start a fresh one once.
-          if (attempt === 0 && harnessSession !== undefined && error instanceof ZeroboundsApiError
+          if (!relinked && harnessSession !== undefined && error instanceof ZeroboundsApiError
             && (error.code === 'session_ended' || error.code === 'session_not_found')) {
+            relinked = true
             await this.deps.links.drop(harnessSession)
+            continue
+          }
+          // Too many replies running for this key: a short wait, not a failure, so it stays out of the retry budget.
+          if (error instanceof ZeroboundsApiError && error.code === 'too_many_running' && busy < BUSY_WAITS) {
+            busy += 1
+            if (timer !== undefined) clearTimeout(timer)
+            await wait(Math.min(error.retryAfterMs ?? BUSY_DEFAULT_WAIT_MS, BUSY_MAX_WAIT_MS), signal)
+            pulse()
             continue
           }
           throw error
@@ -159,18 +247,26 @@ export class ZeroboundsAdapter extends LlmAdapter {
       }
       this.deps.usage.applyHeaders(response.headers)
       if (response.body === null) throw new LlmError('Zerobounds returned no response body', 'EMPTY_RESPONSE')
-      const outcome: StreamOutcome = { conversationEnded: response.headers.get('x-conversation-ended') === 'true' }
-      yield* translate(sseData(response.body, pulse), outcome)
-      const usage = outcome.usage
-      if (usage !== undefined && typeof usage.prompt_tokens === 'number' && typeof usage.completion_tokens === 'number') {
-        this.deps.usage.applyTurn({
-          promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens,
-          totalTokens: usage.total_tokens ?? usage.prompt_tokens + usage.completion_tokens,
-          model: outcome.model ?? options.model, estimated: usage.estimated === true, at: new Date().toISOString(),
-        })
+      outcome.conversationEnded = response.headers.get('x-conversation-ended') === 'true'
+      const servedBy = servedByOf(response.headers)
+      for await (const chunk of translate(sseData(response.body, pulse), outcome)) {
+        if (chunk.type !== 'finish') { yield chunk; continue }
+        // Account for the reply before handing over the last chunk: a consumer may stop reading at `finish`.
+        const usage = outcome.usage
+        const prompt = typeof usage?.prompt_tokens === 'number' ? usage.prompt_tokens : undefined
+        const completion = typeof usage?.completion_tokens === 'number' ? usage.completion_tokens : undefined
+        if (prompt !== undefined && completion !== undefined) {
+          this.deps.usage.applyTurn({
+            promptTokens: prompt, completionTokens: completion,
+            totalTokens: usage?.total_tokens ?? prompt + completion,
+            model: outcome.model ?? options.model, estimated: usage?.estimated === true, at: new Date().toISOString(),
+          })
+        }
+        if (root !== undefined) this.deps.budget?.record(root, { promptTokens: prompt ?? 0, completionTokens: completion ?? 0, servedBy })
+        if (outcome.conversationEnded && harnessSession !== undefined) await this.deps.links.markEnded(harnessSession)
+        this.deps.afterReply()
+        yield servedBy === undefined ? chunk : { ...chunk, replayState: { response: { servedBy } } }
       }
-      if (outcome.conversationEnded && harnessSession !== undefined) await this.deps.links.markEnded(harnessSession)
-      this.deps.afterReply()
     } catch (error) {
       if (idle.signal.aborted && options.signal?.aborted !== true) {
         throw new LlmError(`The Zerobounds stream was idle for ${Math.round(this.deps.streamIdleTimeoutMs / 1000)}s`, 'TIMEOUT', { cause: error })
@@ -185,7 +281,14 @@ export class ZeroboundsAdapter extends LlmAdapter {
       throw llmErrorOf(error)
     } finally {
       if (timer !== undefined) clearTimeout(timer)
-      idle.abort()
+      release?.()
+      if (outcome.done === true && response?.body != null) {
+        // A finished reply: let the body close on its own (briefly) so the server sees a normal end, not a hang-up.
+        void drainBody(response.body, DRAIN_GRACE_MS)
+      } else {
+        // Failed, cancelled or abandoned mid-reply: drop the connection.
+        idle.abort()
+      }
     }
   }
 }

@@ -11,7 +11,11 @@
  *   (`conversation.hero.frame`) and on the Account page, "Sign in with
  *   Zerobounds" runs the browser flow on the Host (loopback callback), "Use a
  *   code instead" shows a device code, and "Add an API key" saves a pasted key;
- * - the usage pill in the composer dock, with a toast when a threshold is crossed.
+ * - the usage pill in the composer dock, with a toast when a threshold is crossed;
+ * - this chat's meter beside it (tokens and requests, sub-agents included; "Paused at limit"
+ *   while the limit question is open);
+ * - for staff accounts: a GPU / Tinker tag on each reply (a warning tag when our GPUs failed
+ *   and Tinker answered), and a Backend choice (Auto / GPU / Tinker) in the model menu.
  *
  * The Host keeps the key, the numbers and the account (`ctx.zerobounds`); this
  * plugin reads them through the `zerobounds` Remote namespace. The key never
@@ -26,12 +30,20 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: declares the `settings.launcher`, `settings.section` and `settings.section.icon` slots.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+// Type-only: declares `conversation.chat.assistant-actions`.
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+// Type-only: declares `conversation.input.model.options` and `conversation.input.model.pane`.
+import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 // Type-only: declares the `shell.top` slot above the main area.
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { createElement } from 'react'
+import type { ZeroboundsBackend } from '@deepseek-ai/dsh-zerobounds/types'
 import { IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AccountLauncher, ACCOUNT_SECTION } from './AccountLauncher.tsx'
 import { AccountSection } from './AccountSection.tsx'
+import { BACKEND_PANE, BackendPane, BackendRow } from './BackendPicker.tsx'
+import { ChatMeterPill } from './ChatMeterPill.tsx'
+import { ReplyBackend } from './ReplyBackend.tsx'
 import { AnnouncementBanner } from './AnnouncementBanner.tsx'
 import { AnnouncementsController, type DismissalStorage } from './announcements.ts'
 import { hooksOf, ZeroboundsController, type ControllerEnvironment, type OpenedWindow, type ZeroboundsRemote } from './controller.ts'
@@ -134,6 +146,25 @@ export function apply(ctx: Context): void {
     name: 'conversation.composer.dock', id: 'zerobounds-usage', order: 2,
     inject: () => ({ hooks: { zbUsage: zb.usage }, refresh: () => { zb.poll(true) } }),
   }, UsagePill))
+  ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+    name: 'conversation.composer.dock', id: 'zerobounds-chat', order: 3,
+    inject: sessionId => ({ hooks: { zbChat: zb.chat(sessionId) }, read: () => { zb.readChat(sessionId) } }),
+  }, ChatMeterPill))
+  ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
+    name: 'conversation.chat.assistant-actions', id: 'zerobounds-backend', order: 20,
+  }, ReplyBackend))
+  const picker = (sessionId: string) => ({
+    hooks: { zbAccount: zb.account, zbChat: zb.chat(sessionId), zbModelBackends: zb.modelBackends },
+    provider: 'zerobounds',
+    read: () => { zb.readChat(sessionId); zb.readModelBackends() },
+    choose: (backend: ZeroboundsBackend) => zb.setBackend(sessionId, backend),
+  })
+  ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({
+    name: 'conversation.input.model.options', id: 'zerobounds-backend', inject: picker,
+  }, BackendRow))
+  ctx.slots.inject('conversation.input.model.pane', () => ctx.slots.register({
+    name: 'conversation.input.model.pane', key: BACKEND_PANE, inject: picker,
+  }, BackendPane))
   ctx.slots.inject('settings.launcher', () => ctx.slots.register({
     name: 'settings.launcher',
     inject: () => ({ hooks: { zbAccount: zb.account, zbUsage: zb.usage }, signOut, openLink, signInAfterSignOut: !('dshDesktop' in globalThis) }),

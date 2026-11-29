@@ -78,3 +78,15 @@ export function periodLabel(period: string): string {
   if (period === 'month') return 'this month'
   return `per ${period}`
 }
+
+/**
+ * The per-reply backend label: who answered, in plain words.
+ * @param servedBy - the reply's `X-ZB-Served-By` value.
+ * @returns the label text and whether it is the GPU-to-Tinker fallback.
+ */
+export function replyBackendLabel(servedBy: string): { text: string; fallback: boolean } {
+  if (servedBy === 'tinker:fallback') return { text: 'Answered on Tinker (GPUs unavailable)', fallback: true }
+  if (servedBy === 'gpu' || servedBy.startsWith('gpu:')) return { text: 'GPU', fallback: false }
+  if (servedBy === 'tinker' || servedBy.startsWith('tinker:')) return { text: 'Tinker', fallback: false }
+  return { text: servedBy, fallback: false }
+}
