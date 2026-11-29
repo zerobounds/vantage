@@ -13,15 +13,15 @@
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync, readFileSync } from 'node:fs'
+import { accessSync, constants, createWriteStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, open, readdir, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { resolveCliUpdateConfig, type CliUpdateConfig } from './update-config.ts'
 import {
-  artifactIdFor, compareVersions, downloadUrl, fetchFeed, readInstallId, selectRelease, serialStore, UpdateVerificationError,
+  artifactIdFor, compareVersions, downloadUrl, fetchFeed, readInstallId, selectRelease, serialFloor, UpdateVerificationError,
   type FeedChannel, type FeedSelection, type FetchLike,
 } from './update-feed.ts'
 
@@ -105,12 +105,13 @@ export async function checkForUpdate(config: CliUpdateConfig, channel: FeedChann
   if (config.updateUrl === undefined) throw new Error('update: updates are not configured in this build')
   const artifactId = artifactIdFor('cli')
   if (artifactId === undefined) throw new Error(`update: no ${config.productName} builds for ${process.platform}-${process.arch}`)
-  const serials = serialStore(join(config.stateDir, 'serials.json'))
+  // One floor for every channel: the service's serial is global. install.sh / install.ps1 write the same file.
+  const floor = serialFloor(join(config.stateDir, 'floor.json'), { build: config.floor, legacy: [join(config.stateDir, 'serials.json')] })
   const feed = await fetchFeed({
-    baseUrl: config.updateUrl, channel, product: config.product, keys: config.publicKeys, minimumSerial: serials.get(channel),
+    baseUrl: config.updateUrl, channel, product: config.product,
+    trust: { keys: config.keys, keysFile: join(config.stateDir, 'keys.json'), floor, buildFloor: config.floor, ...(deps.now ? { now: deps.now } : {}) },
     userAgent: `${config.product}-cli/${config.version} (${process.platform}; ${process.arch})`, ...(deps.fetch ? { fetch: deps.fetch } : {}),
   })
-  serials.set(channel, feed.serial)
   const installId = readInstallId(join(config.stateDir, 'install-id'))
   const selection = selectRelease(feed, { current: config.version, installId, artifactId })
   await writeCheckState(config.stateDir, { lastCheck: (deps.now ?? Date.now)(), latest: selection?.release.version ?? null, channel })
@@ -134,6 +135,43 @@ async function download(
   if (size !== expected.size || hash.digest('hex') !== expected.sha256) {
     throw new UpdateVerificationError('update: the download does not match the signed release list (size or SHA-256)')
   }
+}
+
+function executableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false
+    if (process.platform !== 'win32') accessSync(path, constants.X_OK)
+    return true
+  } catch { return false }
+}
+
+/**
+ * The tar to unpack updates with, never one found through the current directory or a relative PATH
+ * entry: `%SystemRoot%\System32\tar.exe` on Windows (shipped since Windows 10 1803), `/usr/bin/tar`
+ * or `/bin/tar` elsewhere, and otherwise the first absolute PATH entry (other than the current
+ * directory) holding an executable `tar`.
+ * @param platform - Node platform.
+ * @param env - environment (SystemRoot / windir, PATH).
+ * @param cwd - current directory, never searched.
+ * @returns absolute path of tar.
+ */
+export function trustedTar(
+  platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd(),
+): string {
+  if (platform === 'win32') {
+    const root = env.SystemRoot ?? env.SYSTEMROOT ?? env.windir ?? env.WINDIR ?? ''
+    const tar = win32.join(root, 'System32', 'tar.exe')
+    if (/^[A-Za-z]:\\/u.test(root) && win32.isAbsolute(root) && executableFile(tar)) return tar
+    throw new Error('update: %SystemRoot%\\System32\\tar.exe was not found')
+  }
+  for (const candidate of ['/usr/bin/tar', '/bin/tar']) if (executableFile(candidate)) return candidate
+  const here = resolve(cwd)
+  for (const entry of (env.PATH ?? '').split(':')) {
+    if (entry === '' || !isAbsolute(entry) || resolve(entry) === here) continue
+    const candidate = join(entry, 'tar')
+    if (executableFile(candidate)) return candidate
+  }
+  throw new Error('update: no tar found in /usr/bin, /bin or an absolute PATH entry')
 }
 
 async function withLock<T>(cliRoot: string, work: () => Promise<T>): Promise<T> {
@@ -176,7 +214,7 @@ export async function applyUpdate(
         `${config.product}-cli/${config.version} (${process.platform}; ${process.arch})`)
       await rm(stage, { recursive: true, force: true })
       await mkdir(stage, { recursive: true })
-      await promisify(execFile)('tar', ['--no-same-owner', artifact.name.endsWith('.zip') ? '-xf' : '-xzf', temporary, '-C', stage], { windowsHide: true })
+      await promisify(execFile)(trustedTar(), ['--no-same-owner', artifact.name.endsWith('.zip') ? '-xf' : '-xzf', temporary, '-C', stage], { windowsHide: true })
       const entries = await readdir(stage)
       const top = entries.length === 1 ? join(stage, entries[0] as string) : undefined
       const launcher = process.platform === 'win32' ? `${config.command}.cmd` : config.command

@@ -748,7 +748,7 @@ async function main(): Promise<void> {
     updateSource = undefined
   }
   const updateVerifier = updateSource === undefined ? undefined : createDesktopUpdateVerifier({
-    baseUrl: updateSource.url, publicKeys: updateSource.publicKeys,
+    baseUrl: updateSource.url, keys: updateSource.keys, floor: updateSource.floor,
     product: desktopUpdateProduct(manifest), stateDirectory: app.getPath('userData'),
     fetch: (url, init) => net.fetch(url, { headers: init.headers, signal: init.signal, bypassCustomProtocolHandlers: true }),
   })

@@ -1,5 +1,6 @@
 import { readInstallerLocales, renderInstallerStrings } from './installer-locales.mjs'
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
+import { checkKeyRoles, parseKeyList } from '../../../scripts/release/update-keys.mjs'
 import { X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -58,17 +59,37 @@ export function resolveZeroboundsUpdateFeed(env) {
  * @returns {string[]} base64 raw 32-byte keys.
  */
 export function resolveZeroboundsUpdateKeys(env, feed) {
-  const keys = (env.ZB_UPDATE_PUBLIC_KEYS ?? '').split(/[\s,]+/u).filter(key => key !== '')
-  for (const key of keys) {
-    if (Buffer.from(key, 'base64').length !== 32 || Buffer.from(key, 'base64').toString('base64') !== key) {
-      throw new Error('desktop package: ZB_UPDATE_PUBLIC_KEYS must be comma-separated base64 Ed25519 public keys')
-    }
-  }
+  const keys = parseKeyList(env.ZB_UPDATE_PUBLIC_KEYS, 'desktop package: ZB_UPDATE_PUBLIC_KEYS')
   if (feed !== undefined && keys.length === 0) {
     throw new Error('desktop package: ZB_DESKTOP_UPDATE_URL needs ZB_UPDATE_PUBLIC_KEYS (the release signing public key)')
   }
   return feed === undefined ? [] : keys
 }
+
+/**
+ * Resolve the rest of the sealed update trust: the update service's timestamp keys, the key-set
+ * serial and rotation threshold, and the build floor (feeds older than it are refused).
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @param {string | undefined} feed - Resolved feed, if any.
+ * @param {string[]} releaseKeys - Resolved release keys.
+ * @returns {{ timestampKeys: string[], keySerial: number, keyThreshold: number, floor: { serial: number, created_at: string } } | undefined} sealed values, or undefined without a feed.
+ */
+export function resolveZeroboundsUpdateTrust(env, feed, releaseKeys) {
+  if (feed === undefined) return undefined
+  const timestampKeys = parseKeyList(env.ZB_UPDATE_TIMESTAMP_KEYS, 'desktop package: ZB_UPDATE_TIMESTAMP_KEYS')
+  if (timestampKeys.length === 0) throw new Error('desktop package: ZB_DESKTOP_UPDATE_URL needs ZB_UPDATE_TIMESTAMP_KEYS (the update service\'s timestamp public key)')
+  const keyThreshold = checkKeyRoles(releaseKeys, timestampKeys, env.ZB_UPDATE_KEY_THRESHOLD?.trim())
+  const keySerial = Number(env.ZB_UPDATE_KEY_SERIAL?.trim() || '0')
+  const floorSerial = Number(env.ZB_UPDATE_FLOOR_SERIAL?.trim() || '0')
+  const createdAt = env.ZB_UPDATE_FLOOR_CREATED_AT?.trim() || new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z')
+  if (!Number.isSafeInteger(keySerial) || keySerial < 0) throw new Error('desktop package: ZB_UPDATE_KEY_SERIAL must be a non-negative integer')
+  if (!Number.isSafeInteger(floorSerial) || floorSerial < 0) throw new Error('desktop package: ZB_UPDATE_FLOOR_SERIAL must be a non-negative integer')
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(createdAt) || Number.isNaN(Date.parse(createdAt))) {
+    throw new Error('desktop package: ZB_UPDATE_FLOOR_CREATED_AT must be YYYY-MM-DDTHH:MM:SSZ')
+  }
+  return { timestampKeys, keySerial, keyThreshold, floor: { serial: floorSerial, created_at: createdAt } }
+}
+
 
 /**
  * Product slug the update service's signed feeds name (`ZB_UPDATE_PRODUCT`, default vantage).
@@ -151,6 +172,7 @@ export function createElectronBuilderConfig(
   // The feed is sealed into the manifest; an empty value (the default) keeps updates off.
   const updateFeed = resolveZeroboundsUpdateFeed(env)
   const updateKeys = resolveZeroboundsUpdateKeys(env, updateFeed)
+  const updateTrust = resolveZeroboundsUpdateTrust(env, updateFeed, updateKeys)
   const update = updateFeed === undefined ? undefined : { publicUrl: updateFeed, channel: resolveDesktopUpdateChannel(env) }
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
@@ -174,6 +196,10 @@ export function createElectronBuilderConfig(
       zbDesktopUpdateFeedUrl: update?.publicUrl ?? '',
       zbDesktopUpdatePublicKeys: updateKeys,
       zbUpdateProduct: resolveZeroboundsUpdateProduct(env),
+      ...updateTrust === undefined ? {} : {
+        zbUpdateTimestampKeys: updateTrust.timestampKeys, zbUpdateKeySerial: updateTrust.keySerial,
+        zbUpdateKeyThreshold: updateTrust.keyThreshold, zbUpdateFloor: updateTrust.floor,
+      },
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },

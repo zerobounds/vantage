@@ -2,12 +2,15 @@
  * Signature gate for desktop updates. electron-updater's own checks (HTTPS and the sha512 in an
  * unsigned yml) do not stop a compromised update server; this gate does:
  *
- * 1. Before a check, it downloads the channel's signed feed, verifies it against the pinned
- *    Ed25519 keys, refuses an older serial than one already seen, and decides locally (from a random
- *    install id that is never sent) which release this install is offered, refusing downgrades
- *    unless the current version was pulled and the target is marked as a rollback.
- * 2. electron-updater is then pointed at metadata for exactly that version; its version, file name,
- *    size and sha512 must equal the signed feed's before a download starts.
+ * 1. Before a check, it downloads the channel's signed feed, verifies the update service's timestamp
+ *    and the offline release signature against the pinned Ed25519 keys, refuses an expired feed and
+ *    one older than the floor (the newest serial seen on any channel, and the floor sealed into the
+ *    build), and decides locally (from a random install id that is never sent) which release this
+ *    install is offered, refusing downgrades unless the current version was pulled and the target
+ *    is marked as a rollback.
+ * 2. electron-updater is then pointed at metadata for exactly that version; every file it lists
+ *    must be a service download URL of that version, and the one for this platform must have the
+ *    signed file name, size, sha512 and blockmap size before a download starts.
  * 3. After the download, the file's SHA-512 and SHA-256 are computed here and must equal the
  *    signed feed's before installation is allowed.
  */
@@ -17,8 +20,8 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { UpdateInfo } from 'electron-updater'
 import {
-  artifactIdFor, fetchFeed, parsePublicKeys, readInstallId, selectRelease, serialStore, UpdateVerificationError,
-  type FeedChannel, type FeedSelection, type FetchLike,
+  artifactIdFor, fetchFeed, readInstallId, selectRelease, serialFloor, UpdateVerificationError,
+  type FeedChannel, type FeedSelection, type FetchLike, type KeySet, type UpdateFloor,
 } from '@zerobounds/zb/update-feed'
 import type { DesktopUpdateChannel } from './update-channel.ts'
 
@@ -68,13 +71,20 @@ export function feedChannelOf(channel: DesktopUpdateChannel): FeedChannel {
 /** Options for {@link createDesktopUpdateVerifier}. */
 export interface DesktopUpdateVerifierOptions {
   readonly baseUrl: string
-  readonly publicKeys: readonly string[]
+  /** Pinned key set sealed into the build (see update-feed.ts). */
+  readonly keys: KeySet
+  /** Floor sealed into the build, if any. */
+  readonly floor?: UpdateFloor | undefined
   readonly product: string
-  /** Directory for the install id and the last seen feed serials (userData). */
+  /** Directory for the install id, the serial floor and rotated keys (userData). */
   readonly stateDirectory: string
   readonly fetch: FetchLike
+  /** User-Agent of the feed request (default `<product>-desktop/<version>`). */
+  readonly userAgent?: (currentVersion: string) => string
   readonly platform?: NodeJS.Platform
   readonly arch?: string
+  /** Epoch milliseconds, for expiry checks. */
+  readonly now?: () => number
 }
 
 /**
@@ -83,20 +93,25 @@ export interface DesktopUpdateVerifierOptions {
  * @returns the verifier.
  */
 export function createDesktopUpdateVerifier(options: DesktopUpdateVerifierOptions): DesktopUpdateVerifier {
-  const keys = parsePublicKeys(options.publicKeys)
-  if (keys.length === 0) throw new Error('desktop update: no pinned public keys')
-  const artifactId = artifactIdFor('desktop', options.platform, options.arch)
-  const serials = serialStore(join(options.stateDirectory, 'update-feed-serials.json'))
+  if (options.keys.release.length === 0 || options.keys.timestamp.length === 0) throw new Error('desktop update: no pinned public keys')
+  const platform = options.platform ?? process.platform
+  const artifactId = artifactIdFor('desktop', platform, options.arch)
+  // One floor for every channel (the service's serial is global); the old per-channel file is folded in.
+  const floor = serialFloor(join(options.stateDirectory, 'update-floor.json'), {
+    build: options.floor, legacy: [join(options.stateDirectory, 'update-feed-serials.json')],
+  })
   const base = options.baseUrl.endsWith('/') ? options.baseUrl : `${options.baseUrl}/`
+  const downloadPath = (version: string) => new URL(`download/${encodeURIComponent(version)}/`, base).href
   return {
     async select(currentVersion, channel) {
       if (artifactId === undefined) return undefined
       const feedChannel = feedChannelOf(channel)
       const feed = await fetchFeed({
-        baseUrl: base, channel: feedChannel, product: options.product, keys, fetch: options.fetch,
-        userAgent: `${options.product}-desktop/${currentVersion}`, minimumSerial: serials.get(feedChannel),
+        baseUrl: base, channel: feedChannel, product: options.product, fetch: options.fetch,
+        trust: { keys: options.keys, keysFile: join(options.stateDirectory, 'update-keys.json'), floor, buildFloor: options.floor,
+          ...(options.now ? { now: options.now } : {}) },
+        userAgent: options.userAgent?.(currentVersion) ?? `${options.product}-desktop/${currentVersion}`,
       })
-      serials.set(feedChannel, feed.serial)
       const installId = readInstallId(join(options.stateDirectory, 'update-install-id'))
       const selection = selectRelease(feed, { current: currentVersion, installId, artifactId })
       if (selection === undefined) return undefined
@@ -108,12 +123,32 @@ export function createDesktopUpdateVerifier(options: DesktopUpdateVerifierOption
     checkInfo(info, target) {
       const expected = target.selection.artifact
       if (info.version !== target.version) throw new UpdateVerificationError(`desktop update: metadata names ${info.version}, the signed feed ${target.version}`)
-      const files = info.files.filter(file => decodeURIComponent(new URL(file.url, base).pathname.split('/').at(-1) ?? '') === expected.name)
-      if (files.length !== 1 || info.files.length !== 1) throw new UpdateVerificationError('desktop update: metadata lists files the signed feed does not')
-      const [file] = files
-      if (file?.sha512 !== expected.sha512 || file.size !== expected.size || (file.blockMapSize ?? undefined) !== expected.blockmap_size) {
-        throw new UpdateVerificationError('desktop update: metadata does not match the signed feed')
+      const prefix = downloadPath(target.version)
+      const signedFiles = new Map(target.selection.release.artifacts.filter(a => a.kind === 'desktop').map(a => [a.name, a]))
+      let matched = 0
+      for (const file of info.files) {
+        // Every file must be this service's download URL for exactly this version (no other host, path, query).
+        let url: URL
+        try { url = new URL(file.url, base) } catch { throw new UpdateVerificationError('desktop update: metadata lists an invalid file URL') }
+        const name = url.href.startsWith(prefix) ? decodeURIComponent(url.href.slice(prefix.length)) : ''
+        if (name === '' || name.includes('/') || url.search !== '' || url.hash !== '' || `${prefix}${encodeURIComponent(name)}` !== url.href) {
+          throw new UpdateVerificationError('desktop update: metadata lists a file outside the update service')
+        }
+        if (name === expected.name) {
+          const blockMapSize = file.blockMapSize ?? undefined
+          if (file.sha512 !== expected.sha512 || file.size !== expected.size || blockMapSize !== expected.blockmap_size) {
+            throw new UpdateVerificationError('desktop update: metadata does not match the signed feed')
+          }
+          matched++
+          continue
+        }
+        // macOS metadata names both architectures; the other one must be a signed file of the same release.
+        const other = signedFiles.get(name)
+        if (platform !== 'darwin' || other === undefined || other.os !== 'darwin' || file.sha512 !== other.sha512 || file.size !== other.size) {
+          throw new UpdateVerificationError('desktop update: metadata lists files the signed feed does not')
+        }
       }
+      if (matched !== 1) throw new UpdateVerificationError('desktop update: metadata lists files the signed feed does not')
     },
     async checkFile(file, target) {
       const expected = target.selection.artifact

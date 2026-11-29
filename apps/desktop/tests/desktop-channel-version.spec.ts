@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { desktopCiVersion } from '../scripts/desktop-ci-version.mjs'
@@ -22,7 +23,9 @@ it.each(['nightly', 'stable'] as const)('resolves every CI version mode independ
   }
 })
 
-const TEST_KEY = Buffer.alloc(32, 7).toString('base64')
+const publicKey = () => Buffer.from(generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x as string, 'base64url').toString('base64')
+const TEST_KEY = publicKey()
+const TIMESTAMP_KEY = publicKey()
 
 it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s package and provider', (arch) => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
@@ -34,6 +37,7 @@ it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s packa
     DSH_DESKTOP_BUILD_VERSION: version,
     ZB_DESKTOP_UPDATE_URL: `https://updates.example.com/zb/mac-${arch}`,
     ZB_UPDATE_PUBLIC_KEYS: TEST_KEY,
+    ZB_UPDATE_TIMESTAMP_KEYS: TIMESTAMP_KEY,
     DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'Example Company (TEAMID1234)',
     DSH_DESKTOP_MACOS_TEAM_ID: 'TEAMID1234',
     APPLE_KEYCHAIN_PROFILE: 'channel-test',
@@ -82,9 +86,16 @@ it('refuses an update feed without pinned public keys and seals both together', 
     .toThrow('ZB_UPDATE_PUBLIC_KEYS')
   expect(() => createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1', ZB_DESKTOP_UPDATE_URL: 'https://updates.example.com/', ZB_UPDATE_PUBLIC_KEYS: 'short' }, 'linux', 'x64'))
     .toThrow('ZB_UPDATE_PUBLIC_KEYS')
-  const config = createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1', ZB_DESKTOP_UPDATE_URL: 'https://updates.example.com',
-    ZB_UPDATE_PUBLIC_KEYS: TEST_KEY, ZB_UPDATE_PRODUCT: 'vantage' }, 'linux', 'x64')
-  expect(config.extraMetadata).toMatchObject({ zbDesktopUpdateFeedUrl: 'https://updates.example.com/', zbDesktopUpdatePublicKeys: [TEST_KEY], zbUpdateProduct: 'vantage' })
+  const base = { DSH_DESKTOP_UNSIGNED: '1', ZB_DESKTOP_UPDATE_URL: 'https://updates.example.com', ZB_UPDATE_PUBLIC_KEYS: TEST_KEY }
+  expect(() => createElectronBuilderConfig(base, 'linux', 'x64')).toThrow('ZB_UPDATE_TIMESTAMP_KEYS')
+  expect(() => createElectronBuilderConfig({ ...base, ZB_UPDATE_TIMESTAMP_KEYS: TEST_KEY }, 'linux', 'x64')).toThrow(/both as a release key/u)
+  // A small-order point is not a usable key.
+  expect(() => createElectronBuilderConfig({ ...base, ZB_UPDATE_PUBLIC_KEYS: 'AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', ZB_UPDATE_TIMESTAMP_KEYS: TIMESTAMP_KEY }, 'linux', 'x64'))
+    .toThrow(/small order/u)
+  const config = createElectronBuilderConfig({ ...base, ZB_UPDATE_TIMESTAMP_KEYS: TIMESTAMP_KEY, ZB_UPDATE_PRODUCT: 'vantage',
+    ZB_UPDATE_FLOOR_SERIAL: '12', ZB_UPDATE_FLOOR_CREATED_AT: '2026-11-28T00:00:00Z' }, 'linux', 'x64')
+  expect(config.extraMetadata).toMatchObject({ zbDesktopUpdateFeedUrl: 'https://updates.example.com/', zbDesktopUpdatePublicKeys: [TEST_KEY], zbUpdateProduct: 'vantage',
+    zbUpdateTimestampKeys: [TIMESTAMP_KEY], zbUpdateKeySerial: 0, zbUpdateKeyThreshold: 1, zbUpdateFloor: { serial: 12, created_at: '2026-11-28T00:00:00Z' } })
   expect(createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1' }, 'linux', 'x64').extraMetadata).toMatchObject({ zbDesktopUpdatePublicKeys: [] })
 })
 
