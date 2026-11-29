@@ -1,16 +1,25 @@
 /** Native browser helper handoff keeps Harness credentials out of the child environment. */
 import { EventEmitter } from 'node:events'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { internals } from '../src/index.ts'
 
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(), spawn: vi.fn(),
 }))
 afterEach(() => { vi.restoreAllMocks(); vi.mocked(spawn).mockReset(); vi.unstubAllEnvs() })
+// The launcher pages this file's fake launches leave behind (the real launcher would have opened them).
+const pagesBefore = new Set(readdirSync(tmpdir()).filter(name => name.startsWith('zb-web-open-')))
+afterAll(() => {
+  for (const name of readdirSync(tmpdir())) {
+    if (name.startsWith('zb-web-open-') && !pagesBefore.has(name)) rmSync(join(tmpdir(), name), { recursive: true, force: true })
+  }
+})
 
 type BrowserLauncher = ChildProcess & { stderr: PassThrough; kill: ReturnType<typeof vi.fn<() => boolean>> }
 function launcher(): BrowserLauncher {

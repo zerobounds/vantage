@@ -151,7 +151,8 @@ const LAUNCHER_PAGE_LIFETIME_MS = 120_000
 /**
  * Write a page that sends the browser to `url`, in a fresh directory only this
  * user can read, so the login URL and its token are on no process's command
- * line: the opener and the browser receive the page's file URL instead.
+ * line: the opener and the browser receive the page's file URL instead. The
+ * page is removed after two minutes, on cancellation, or when this process exits.
  * @param url - the login URL.
  * @returns the page's file URL and a function that deletes it.
  */
@@ -179,6 +180,7 @@ async function openBrowser(url: string, signal?: AbortSignal): Promise<void> {
     const page = writeLauncherPage(url)
     const timer = setTimeout(page.remove, LAUNCHER_PAGE_LIFETIME_MS)
     timer.unref()
+    process.once('exit', page.remove)
     signal?.addEventListener('abort', () => { clearTimeout(timer); page.remove() }, { once: true })
     target = page.fileUrl
   }
