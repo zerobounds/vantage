@@ -23,3 +23,8 @@ it('gives a standalone Node no Electron Node mode, so the Host\'s children do no
   expect(desktopNodeEnvironment('/runtime/node/bin/node', undefined, environment)).toEqual({ PATH: '/user/bin' })
   expect(desktopNodeEnvironment(process.execPath, undefined, { PATH: '/user/bin' })).toEqual({ PATH: '/user/bin', ELECTRON_RUN_AS_NODE: '1' })
 })
+
+it('gives an Electron executable started from a Node process its Node mode', () => {
+  expect(desktopNodeEnvironment('/target/linux-unpacked/zerobounds-harness', undefined, { PATH: '/user/bin' }))
+    .toEqual({ PATH: '/user/bin', ELECTRON_RUN_AS_NODE: '1' })
+})
