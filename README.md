@@ -98,6 +98,16 @@ The packaged app has no developer tools (no menu item, no F12). Start it with `Z
 
 The Windows and macOS configurations are branded too (`org.zerobounds.harness`, Z icons), but they are not built or tested here.
 
+## Sandbox and safety defaults
+
+In the default `workspace-write` mode:
+
+- Commands run without network access (bubblewrap's own network namespace, Seatbelt's IP denial on macOS); a command that needs the network asks to run once with `danger-full-access`, which shows an approval prompt. Set `network: host` on the `sandbox-local` row to keep the host network. The Landlock fallback (Linux without bubblewrap) cannot cut the network.
+- Commands and the file tools cannot read `~/.zerobounds/.credentials.yaml` or `~/.zerobounds/.env`, and the read and grep tools never return any `.credentials.yaml`. Tool results have stored credentials and `zbt_…` keys replaced with `[redacted credential]` before they are logged, shown or sent to the model.
+- `.git/hooks`, `.git/config`, the workspace's `.env*` files, `.dsh`, `.agents/skills` and `AGENTS.md`/`CLAUDE.md` are read-only to commands and the file tools; changing them takes the same approval. (The Landlock fallback protects only through the file tools.)
+- `web_fetch` reaches public addresses only (no loopback, private, link-local or metadata addresses); `allowPrivateAddresses: true` on the `web-fetch-http` row restores intranet fetches.
+- `zb web` login links work once and for 15 minutes; open the printed link again in a browser that already signed in, or restart `zb web` for a new one. Browser sessions last as long as the `zb web` process.
+
 ## Privacy
 
 No telemetry, product analytics, crash upload, update checks, DeepSeek account, or DeepSeek web search are enabled. Model requests go only to the Zerobounds API. `web_fetch` fetches the pages the model asks for directly.
