@@ -65,7 +65,7 @@ A tool defined through `harness.defineTool` fails with `PluginToolError`: `PLUGI
 
 ### Trust stance
 
-The sandbox isolates globals but is not a security boundary: Node globals are absent or redirect to Cordis services (`ctx.fs`, `ctx.web`, `ctx.bash`, the timer helpers), and a host half receives a façade without framework internals, yet the services it declares reach the live runtime. Treat a dynamic package like bash access — see the [self-referential toolset reference](README.md).
+The sandbox isolates globals but is not a security boundary: Node globals are absent or redirect to Cordis services (`ctx.fs`, `ctx.web`, `ctx.bash`, the timer helpers), and a host half receives a façade without framework internals, yet the services it declares reach the live runtime. Treat a dynamic package like bash access — see the [self-referential toolset reference](README.md). Host-realm helpers passed into the vm context are an escape route to the Host process (unconfined, unlike sandboxed bash). No model-facing tool in the shipped profiles defines or runs a dynamic package; anything that wires one to a model must first ask for approval through `ctx.approval`, as a `danger-full-access` escalation does.
 
 -----
 
