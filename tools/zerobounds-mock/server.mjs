@@ -9,6 +9,8 @@
  *
  * Scripted triggers (anywhere in the last user message):
  *   MOCK_TOOL:<name>:<json-args>  call that tool once, then answer with the tool result size
+ *                                 (for note_* tools, also the result's first 300 characters)
+ *   MOCK_MEMORY_INDEX             answer with the note ids the request's memory index lists ("Memory index lists: a, b")
  *   MOCK_QUOTA                    429 quota_exceeded (5-hour window)
  *   MOCK_KEY_QUOTA                429 key_quota_exceeded
  *   MOCK_RATE                     429 rate_limit_exceeded once (Retry-After 1), then success
@@ -17,6 +19,7 @@
  *   MOCK_END                      the model ends the conversation (meta.conversation_ended)
  *   MOCK_STREAM_ERROR             error chunk mid-stream
  * Test controls (no auth): GET /__mock/requests, POST /__mock/reset, POST /__mock/state {sessionUsed, weeklyUsed, keyUsed, resetCredits, tooManyKeys, meName, meEmail}
+ *   POST /__mock/state {announcements: [{id, tone, message, link}]} sets what GET /api/v1/announcements (no auth) lists
  *   POST /__mock/issue-key {client_name?}  mints a signed-in key without the browser (for UI tests); returns the token body
  * Keys: the `--key` key is a "pasted" key (GET /me answers 403 sign_in_required). Every key
  * /auth/token issues is a new "signed-in" key `zbt_signin_...` that works everywhere and gets
@@ -64,7 +67,7 @@ function freshState() {
     weeklyResets: new Date(now + 5 * 86_400_000).toISOString(),
     // Signed-in keys revoked since the last reset, by DELETE /auth/key and by a later sign-in from the same computer name.
     revoked: { byRequest: 0, bySignIn: 0 },
-    logins: [], tooManyKeys: false, meName: 'Mock User', meEmail: 'mock.user@example.com',
+    logins: [], tooManyKeys: false, meName: 'Mock User', meEmail: 'mock.user@example.com', announcements: [],
     sessions: new Map(), rateHits: 0, capacityHits: 0, messageSeq: 4100, requests: [], resets: [{ id: 12, granted_at: new Date(now - 86_400_000).toISOString(), used_at: null }],
   }
 }
@@ -173,15 +176,31 @@ function promptOf(messages) {
 function chooseReply(body) {
   const messages = Array.isArray(body.messages) ? body.messages : []
   const prompt = promptOf(messages)
-  const lastUserIndex = messages.findLastIndex(m => m?.role === 'user')
+  // Harness context (system reminders such as the memory index) can follow tool results; it is not the user speaking.
+  const lastUserIndex = messages.findLastIndex(m => m?.role === 'user' && !textOf(m.content).trimStart().startsWith('<system-reminder>'))
   const toolResults = messages.slice(lastUserIndex + 1).filter(m => m?.role === 'tool')
   const toolMatch = /MOCK_TOOL:([A-Za-z0-9_-]+):(\{.*?\})(?:\s|$)/s.exec(prompt)
   if (toolMatch && toolResults.length === 0) {
     return { reasoning: `The user wants me to call ${toolMatch[1]}.`, toolCall: { id: `call_${randomUUID().slice(0, 8)}`, name: toolMatch[1], arguments: toolMatch[2] } }
   }
   if (toolResults.length > 0) {
-    const size = textOf(toolResults.at(-1).content).length
-    return { reasoning: 'The tool returned; summarize.', content: `The tool returned ${size} characters of output.` }
+    const output = textOf(toolResults.at(-1).content)
+    const quote = toolMatch?.[1]?.startsWith('note_') ? ` ${output.slice(0, 300)}` : ''
+    return { reasoning: 'The tool returned; summarize.', content: `The tool returned ${output.length} characters of output.${quote}` }
+  }
+  if (prompt.includes('MOCK_MEMORY_INDEX')) {
+    // Every memory index or update the conversation carries, as the harness injected it.
+    const ids = []
+    for (const message of messages) {
+      const text = textOf(message?.content)
+      for (const block of text.matchAll(/<memory-index>\n([\s\S]*?)<\/memory-index>/gu)) {
+        for (const line of block[1].split('\n')) {
+          const id = /^- ([a-z0-9-]+): /u.exec(line)?.[1]
+          if (id !== undefined && !ids.includes(id)) ids.push(id)
+        }
+      }
+    }
+    return { reasoning: 'Report what the memory index lists.', content: ids.length === 0 ? 'Memory index: none' : `Memory index lists: ${ids.join(', ')}` }
   }
   if (prompt.includes('MOCK_END')) return { content: "I can't help build that, so I'm ending this conversation.", ended: true }
   if (prompt.includes('MOCK_STREAM_ERROR')) return { streamError: true }
@@ -421,6 +440,7 @@ const server = createServer(async (req, res) => {
       if (typeof body?.tooManyKeys === 'boolean') state.tooManyKeys = body.tooManyKeys
       if (body?.meName === null || typeof body?.meName === 'string') state.meName = body.meName
       if (typeof body?.meEmail === 'string') state.meEmail = body.meEmail
+      if (Array.isArray(body?.announcements)) state.announcements = body.announcements
       return json(res, 200, { ok: true })
     }
     if (path === '/__mock/issue-key' && req.method === 'POST') {
@@ -441,6 +461,13 @@ const server = createServer(async (req, res) => {
     if (path === '/api/v1/auth/start' && req.method === 'POST') return authStart(req, res, `http://${req.headers.host}`)
     if (path === '/api/v1/auth/token' && req.method === 'POST') return authToken(req, res)
     if (!path.startsWith('/api/v1/')) return error(res, 404, 'Not found.', { code: 'not_found' })
+    if (path === '/api/v1/announcements' && req.method === 'GET') {
+      // Public, like the site: no key needed, cacheable for 30 s.
+      record(req, null)
+      state.requests.at(-1).hadKey = Boolean(req.headers.authorization || req.headers['api-key'] || req.headers['x-api-key'])
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' })
+      return res.end(JSON.stringify({ object: 'list', data: state.announcements }))
+    }
     if (!authorized(req)) {
       return error(res, 401, 'Missing or invalid API key. Send it as `API-Key: zbt_...` or `Authorization: Bearer zbt_...`, or sign in.', { code: 'invalid_api_key' })
     }

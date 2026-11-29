@@ -46,6 +46,7 @@ import type {
   ZeroboundsUsageSnapshot, ZeroboundsUseResetResult,
 } from './types.ts'
 import { UsageState } from './usage.ts'
+import { AnnouncementsService } from './announcements.ts'
 
 export type * from './types.ts'
 export { statusLine, turnLine, usageReport, untilLabel, utcLabel, judge } from './format.ts'
@@ -98,6 +99,8 @@ export interface Config {
   maxRetries: number
   /** Longest wait between retries, in ms; a longer `Retry-After` is not retried. */
   maxRetryDelayMs: number
+  /** Live site announcements printed to stderr when they arrive: `warnings` (headless), `all`, or `off`. */
+  announcementsLine: 'off' | 'warnings' | 'all'
 }
 
 export const Config: z<Config> = z.object({
@@ -114,6 +117,7 @@ export const Config: z<Config> = z.object({
   statusLine: z.union([z.const('off'), z.const('stderr')]).default('off'),
   maxRetries: z.natural().default(8),
   maxRetryDelayMs: z.natural().min(1000).default(120_000),
+  announcementsLine: z.union([z.const('off'), z.const('warnings'), z.const('all')]).default('all'),
 }) as z<Config>
 
 export const name = 'zerobounds'
@@ -689,6 +693,9 @@ export class ZeroboundsService extends TypertRemoteService {
  */
 export function apply(ctx: Context, config: Config): void {
   ctx.plugin(ZeroboundsService, config)
+  ctx.plugin(AnnouncementsService, config)
 }
+
+export { AnnouncementsService, announcementLine, cleanServerText, parseAnnouncements, safeLink } from './announcements.ts'
 
 export const inject = ['llm']

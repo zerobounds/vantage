@@ -145,3 +145,14 @@ export interface ZeroboundsUseResetResult {
   readonly error: string | null
   readonly usage: ZeroboundsUsageSnapshot
 }
+
+/** A site announcement from `GET /announcements`, cleaned for display. */
+export interface ZeroboundsAnnouncement {
+  /** Server id; a changed message gets a new id. */
+  readonly id: number
+  readonly tone: 'warning' | 'info'
+  /** Plain text without control characters, at most 240 characters. */
+  readonly message: string
+  /** An `https:` link and its label (the link's host when the server gave none); null without one. */
+  readonly link: { readonly url: string; readonly label: string } | null
+}

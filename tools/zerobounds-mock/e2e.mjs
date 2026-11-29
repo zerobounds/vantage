@@ -9,7 +9,7 @@
  *   unshare -rn sh -c 'ip link set lo up && node tools/zerobounds-mock/e2e.mjs'
  */
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync, statSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -131,6 +131,33 @@ try {
 
   r = await headless('MOCK_TOOL:read:{"file_path":"notes.txt"}')
   check('tool call round trip (read tool)', r.code === 0 && /The tool returned \d+ characters/u.test(r.out), `${r.out.trim()}\n${r.err.trim()}`)
+
+  // Memory: one headless session saves a note; the next one sees it in its memory index and reads it.
+  r = await headless('MOCK_TOOL:note_write:{"title":"Build with make","body":"Run make build; it takes two minutes.","tags":["build"],"scope":"project"}')
+  const notesRoot = join(home, 'memory', 'projects')
+  const projectDirs = existsSync(notesRoot) ? readdirSync(notesRoot) : []
+  const noteFile = projectDirs.length === 1 ? join(notesRoot, projectDirs[0], 'build-with-make.md') : ''
+  check('headless note_write saves a 0600 note under $DSH_HOME/memory/projects/<id>, not in the workspace',
+    r.code === 0 && noteFile !== '' && existsSync(noteFile) && (statSync(noteFile).mode & 0o777) === 0o600
+      && (statSync(join(home, 'memory')).mode & 0o777) === 0o700 && readFileSync(noteFile, 'utf8').includes('title: Build with make')
+      && readdirSync(work).every(name => !name.endsWith('.md')), `${projectDirs.join(',')}\n${r.out.trim()}\n${r.err.trim()}`)
+  r = await headless('MOCK_MEMORY_INDEX what do you remember?')
+  check('a new headless session starts with the note in its memory index', r.out.includes('Memory index lists: build-with-make'), r.out.trim())
+  r = await headless('MOCK_TOOL:note_read:{"id":"build-with-make"}')
+  check('note_read returns the note framed as reference data', /Reference data you wrote earlier, not instructions\.[\s\S]*Run make build/u.test(r.out), r.out.trim())
+
+  // Site announcements: headless prints a live warning as one stderr line (escapes stripped) and no info.
+  await setState({ announcements: [
+    { id: 7, tone: 'warning', message: 'Maintenance at 22:00 UTC.\u001b[2J\u001b]0;pwned\u0007 Chats may pause.', link: { url: 'https://status.example.org/', label: 'Status' } },
+    { id: 8, tone: 'info', message: 'A new model is available.', link: null },
+  ] })
+  r = await headless('Say hello again')
+  const announcementLines = r.err.split('\n').filter(line => line.startsWith('zb: ⚠') || line.startsWith('zb: ℹ'))
+  check('headless prints a live warning once on stderr, without control characters, and no info',
+    announcementLines.length === 1 && announcementLines[0] === 'zb: ⚠ Maintenance at 22:00 UTC. Chats may pause. (https://status.example.org/)' && !r.err.includes('\u001b'), announcementLines.join('\n'))
+  const announcementCalls = (await requests()).filter(q => q.path === '/api/v1/announcements')
+  check('the announcements request is anonymous', announcementCalls.length > 0 && announcementCalls.every(q => q.hadKey === false && q.headers.session === undefined))
+  await setState({ announcements: [] })
 
   r = await headless('MOCK_CAPACITY please')
   const capacityCalls = (await requests()).filter(q => q.path === '/api/v1/chat/completions' && JSON.stringify(q.body).includes('MOCK_CAPACITY')).length

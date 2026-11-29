@@ -398,6 +398,11 @@
     - id: ui-zerobounds
       name: '@deepseek-ai/dsh-client-ui-zerobounds'
 
+    # Settings > Memory (the memory switches and every note) and the note tool
+    # rows in the chat, over the owner-only `memory` Remote namespace.
+    - id: ui-memory
+      name: '@deepseek-ai/dsh-client-ui-memory'
+
     - id: ui-attachment
       name: '@deepseek-ai/dsh-client-ui-attachment'
 

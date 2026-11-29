@@ -101,6 +101,9 @@
       "path": "../../zerobounds/zerobounds"
     },
     {
+      "path": "../../memory/memory"
+    },
+    {
       "path": "../terminal-controller/tsconfig.client.json"
     },
     {

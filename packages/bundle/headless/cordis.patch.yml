@@ -46,7 +46,9 @@
   disabled: true
 
 # Zerobounds: per-turn token counts, the usage status line and 80%/95%
-# warnings go to stderr after each turn; stdout keeps only the answer.
+# warnings go to stderr after each turn; stdout keeps only the answer. Of the
+# site announcements only a live warning is printed (one stderr line).
 - id: zerobounds
   config:
     statusLine: stderr
+    announcementsLine: warnings

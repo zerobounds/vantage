@@ -3,8 +3,8 @@ import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentPr
 import {
   IconAgentPresetOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular, IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineRegular,
-  IconGlobeOutlineRegular, IconPlanOutlineRegular, IconQuestionOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular,
-  IconThinkOutlineRegular, TextShimmer,
+  IconGlobeOutlineRegular, IconListPenOutlineRegular, IconPlanOutlineRegular, IconQuestionOutlineRegular,
+  IconSearchOutlineRegular, IconSparkleRegular, IconThinkOutlineRegular, TextShimmer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { GroupKey, NodeReference } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ProcessActivity, RunningProcessActivity } from '../contract/process-groups.ts'
@@ -48,6 +48,7 @@ const PROCESS_ICONS: Record<ProcessTitleActivity, ReactNode> = {
   webFetch: <IconBrowseOutlineRegular size={14} />,
   subagents: <IconAgentPresetOutlineRegular size={14} />,
   plan: <IconPlanOutlineRegular />,
+  memory: <IconListPenOutlineRegular size={14} />,
   questions: <IconQuestionOutlineRegular />,
   tools: <IconSparkleRegular size={14} />,
   context: <IconContextInjectionOutlineRegular size={14} />,

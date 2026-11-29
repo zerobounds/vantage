@@ -169,6 +169,14 @@ No telemetry, product analytics, crash upload, DeepSeek account, or DeepSeek web
 
 The desktop app also has DeepSeek's product-analytics exporter, mandatory-update policy service, embedded Platform pages and Feishu test sign-in turned off, and Chromium's spellcheck dictionary download disabled. Crash reports stay in the local logs directory. Network use that happens only when you ask for it: model calls and sign-in (Zerobounds), `web_fetch`, plugin installs (npm registry), the sidebar Browser tab, and the optional plugin-market bundle if you switch it on.
 
+## Memory
+
+The agent keeps short notes between conversations: the user's preferences (personal notes, every project) and a project's conventions, decisions, gotchas and working commands (project notes). They are Markdown files under `~/.zerobounds/memory/` (`personal/`, `projects/<name>-<path hash>/`; files 0600, folders 0700), never in the workspace, so a cloned repository can't bring any. Each conversation starts with a short index of the notes (titles and one-line summaries, at most 3 KB); the agent reads a note in full with `note_read` and saves with `note_write`, which shows in the chat as "Saved a note: <title>". `/notes` lists them; Settings > Memory lists, opens, edits, deletes and creates them and has two switches: **Memory** (off: no note tools, no index) and **Let the agent save notes without asking** (off: every save asks first). Notes that look like they hold a secret (API keys, tokens, private keys, passwords) are refused, and a save also asks first after the agent has read a web page or other outside content in that conversation. Details: [packages/memory](packages/memory/README.md).
+
+## Site announcements
+
+Notices posted on chat.zerobounds.org (maintenance, outages, news) show as a banner at the top of the Web UI and Desktop app: amber with a caution sign for a warning, an info sign otherwise, with an optional link that opens in your browser (`https:` links only). Dismissing hides it; a dismissed warning comes back at the next start while it is still live. The Host reads the public `GET /announcements` (no key, nothing about you) at startup, every 5 minutes and when the window regains focus (at most once a minute), and never waits for it. `zb headless` prints a live warning as one stderr line (`zb: ⚠ <message> (<link>)`); `zb web` also prints info notices.
+
 ## Testing without the real API
 
 `tools/zerobounds-mock/server.mjs` is a local mock of the Zerobounds API (models, streaming chat with tool calls and reasoning, usage, resets, sessions, sign-in, and 401/429/503 cases).
@@ -176,7 +184,7 @@ The desktop app also has DeepSeek's product-analytics exporter, mandatory-update
 ```sh
 node tools/zerobounds-mock/e2e.mjs          # CLI + headless end to end (run inside `unshare -rn` for no network)
 node tools/zerobounds-mock/web-smoke.mjs    # Web UI in headless Chromium
-pnpm exec vitest run packages/zerobounds apps/cli/tests apps/desktop apps/desktop-host apps/desktop-publisher
+pnpm exec vitest run packages/zerobounds packages/memory apps/cli/tests apps/desktop apps/desktop-host apps/desktop-publisher
 
 # Desktop app in a loopback-only sandbox: Xvfb, the mock, a recording proxy, and a packet capture of
 # anything that tries to leave loopback (results in /tmp/zb-run: outbound.txt, proxy.jsonl).
