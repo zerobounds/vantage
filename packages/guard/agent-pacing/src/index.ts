@@ -97,7 +97,7 @@ export interface Config {
   maxForcedContinuations?: number
 }
 
-const enforcement = (): z<Enforcement> => z.union([z.const('deny'), z.const('warn'), z.const('off')]) as z<Enforcement>
+const enforcement = (): z<Enforcement> => z.union([z.const('deny'), z.const('warn'), z.const('off')])
 
 export const Config: z<Config> = z.object({
   checkpointEveryCalls: z.natural().default(15),

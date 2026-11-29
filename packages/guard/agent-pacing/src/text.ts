@@ -53,7 +53,9 @@ export function readBudgetDenial(tokens: number): string {
  */
 export function bashReadDenial(path: string): string {
   return `Use the \`read\` tool for file contents: read({ file_path: ${JSON.stringify(path)} }).\n`
-    + 'It paginates, reports the file\'s total length, and its output counts toward the read budget, which `cat`/`head`/`sed -n` through bash does not. '
+    + 'It paginates, and it tells you the file\'s total length and the offset to continue from. '
+    + 'By contrast, bash output is truncated to its last 64 KB without reporting how much was dropped, '
+    + 'so a long `cat`/`head`/`sed -n` silently returns the end of what you asked for.\n'
     + 'Keep bash for commands whose output is not a file.'
 }
 
