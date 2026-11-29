@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { SubagentRunId } from '@deepseek-ai/dsh-subagent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -420,7 +421,7 @@ describe('never losing a sub-agent finding', () => {
       if (exec.name !== 'subagent' || result.isError || exec.agent === undefined) return
       const child = (result.value as { name: string }).name
       ctx.emit('subagent/end', {
-        runId: brandString(`run-${child}`),
+        runId: SubagentRunId(`run-${child}`),
         provider: 'test',
         local: true,
         parentSessionId: exec.agent.session.id,
@@ -521,7 +522,7 @@ describe('never losing a sub-agent finding', () => {
       const closing = closings[index] ?? ''
       index += 1
       ctx.emit('subagent/end', {
-        runId: brandString(`run-${child}`),
+        runId: SubagentRunId(`run-${child}`),
         provider: 'test',
         local: true,
         parentSessionId: exec.agent.session.id,
@@ -547,23 +548,23 @@ describe('never losing a sub-agent finding', () => {
 })
 
 describe('configuration is validated fail-loud', () => {
-  it.each([
-    [{ checkpointEveryCalls: -1 }, 'checkpointEveryCalls'],
-    [{ checkpointEveryCalls: 1.5 }, 'checkpointEveryCalls'],
-    [{ readBudgetTokens: -5 }, 'readBudgetTokens'],
-    [{ bytesPerToken: 0 }, 'bytesPerToken'],
-    [{ maxConsecutiveDenials: -1 }, 'maxConsecutiveDenials'],
-    [{ synthesisMinChars: -1 }, 'synthesisMinChars'],
-    [{ maxForcedContinuations: -1 }, 'maxForcedContinuations'],
-    [{ scopeOverlap: 0 }, 'scopeOverlap'],
-    [{ scopeOverlap: 1.5 }, 'scopeOverlap'],
-    [{ contextFractionBudget: 2 }, 'contextFractionBudget'],
+  it.each<Config>([
+    { checkpointEveryCalls: -1 },
+    { checkpointEveryCalls: 1.5 },
+    { readBudgetTokens: -5 },
+    { bytesPerToken: 0 },
+    { maxConsecutiveDenials: -1 },
+    { synthesisMinChars: -1 },
+    { maxForcedContinuations: -1 },
+    { scopeOverlap: 0 },
+    { scopeOverlap: 1.5 },
+    { contextFractionBudget: 2 },
   ])('rejects %j', async (config) => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
-    await expect(ctx.plugin(AgentPacing, config as Config)).rejects.toThrow()
+    await expect(ctx.plugin(AgentPacing, config)).rejects.toThrow()
   })
 
   it('accepts the shipped defaults', async () => {

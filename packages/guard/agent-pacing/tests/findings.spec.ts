@@ -16,7 +16,7 @@ describe('reportText', () => {
   it('joins text blocks and drops the rest, matching what the parent notice carries', () => {
     expect(reportText([
       { type: 'text', text: 'first' },
-      { type: 'image', source: { kind: 'base64', mediaType: 'image/png', data: 'AA' } },
+      { type: 'tool-removal', toolName: 'read' },
       { type: 'text', text: 'second' },
     ])).toBe('first\nsecond')
   })

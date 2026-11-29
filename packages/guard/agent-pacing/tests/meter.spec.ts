@@ -26,7 +26,7 @@ describe('blockBytes', () => {
   })
 
   it('counts a non-text block rather than ignoring it', () => {
-    expect(blockBytes([{ type: 'image', source: { kind: 'base64', mediaType: 'image/png', data: 'AAAA' } }])).toBeGreaterThan(0)
+    expect(blockBytes([{ type: 'tool-removal', toolName: 'read' }])).toBeGreaterThan(0)
   })
 })
 
