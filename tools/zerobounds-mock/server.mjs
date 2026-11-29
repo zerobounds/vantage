@@ -9,6 +9,8 @@
  *
  * Scripted triggers (anywhere in the last user message):
  *   MOCK_TOOL:<name>:<json-args>  call that tool once, then answer with the tool result size
+ *                                 (for note_* tools, also the result's first 300 characters)
+ *   MOCK_MEMORY_INDEX             answer with the note ids the request's memory index lists ("Memory index lists: a, b")
  *   MOCK_QUOTA                    429 quota_exceeded (5-hour window)
  *   MOCK_KEY_QUOTA                429 key_quota_exceeded
  *   MOCK_RATE                     429 rate_limit_exceeded once (Retry-After 1), then success
@@ -163,15 +165,31 @@ function promptOf(messages) {
 function chooseReply(body) {
   const messages = Array.isArray(body.messages) ? body.messages : []
   const prompt = promptOf(messages)
-  const lastUserIndex = messages.findLastIndex(m => m?.role === 'user')
+  // Harness context (system reminders such as the memory index) can follow tool results; it is not the user speaking.
+  const lastUserIndex = messages.findLastIndex(m => m?.role === 'user' && !textOf(m.content).trimStart().startsWith('<system-reminder>'))
   const toolResults = messages.slice(lastUserIndex + 1).filter(m => m?.role === 'tool')
   const toolMatch = /MOCK_TOOL:([A-Za-z0-9_-]+):(\{.*?\})(?:\s|$)/s.exec(prompt)
   if (toolMatch && toolResults.length === 0) {
     return { reasoning: `The user wants me to call ${toolMatch[1]}.`, toolCall: { id: `call_${randomUUID().slice(0, 8)}`, name: toolMatch[1], arguments: toolMatch[2] } }
   }
   if (toolResults.length > 0) {
-    const size = textOf(toolResults.at(-1).content).length
-    return { reasoning: 'The tool returned; summarize.', content: `The tool returned ${size} characters of output.` }
+    const output = textOf(toolResults.at(-1).content)
+    const quote = toolMatch?.[1]?.startsWith('note_') ? ` ${output.slice(0, 300)}` : ''
+    return { reasoning: 'The tool returned; summarize.', content: `The tool returned ${output.length} characters of output.${quote}` }
+  }
+  if (prompt.includes('MOCK_MEMORY_INDEX')) {
+    // Every memory index or update the conversation carries, as the harness injected it.
+    const ids = []
+    for (const message of messages) {
+      const text = textOf(message?.content)
+      for (const block of text.matchAll(/<memory-index>\n([\s\S]*?)<\/memory-index>/gu)) {
+        for (const line of block[1].split('\n')) {
+          const id = /^- ([a-z0-9-]+): /u.exec(line)?.[1]
+          if (id !== undefined && !ids.includes(id)) ids.push(id)
+        }
+      }
+    }
+    return { reasoning: 'Report what the memory index lists.', content: ids.length === 0 ? 'Memory index: none' : `Memory index lists: ${ids.join(', ')}` }
   }
   if (prompt.includes('MOCK_END')) return { content: "I can't help build that, so I'm ending this conversation.", ended: true }
   if (prompt.includes('MOCK_STREAM_ERROR')) return { streamError: true }

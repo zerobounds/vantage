@@ -8,7 +8,8 @@
  * in with Zerobounds (a new tab approves, the Host's loopback callback stores
  * the key), Use a code instead, and Add an API key. Writes screenshots to
  * $ZB_SMOKE_OUT (default /tmp) and the account screenshots to $ZB_ACCOUNT_SHOTS
- * (default /tmp/zb-desktop-shots).
+ * (default /tmp/zb-desktop-shots). The memory checks are in notes-smoke.mjs; their screenshots go to
+ * $ZB_NOTES_SHOTS (default /tmp/zb-notes-shots).
  * Needs a built tree and a Playwright Chromium in ~/.cache/ms-playwright.
  *
  * Usage: node tools/zerobounds-mock/web-smoke.mjs
@@ -18,6 +19,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { notesSmoke } from './notes-smoke.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const OUT = process.env.ZB_SMOKE_OUT ?? tmpdir()
@@ -220,6 +222,8 @@ try {
       await page.screenshot({ path: join(SHOTS, `web-account-pasted-key-${scheme}.png`) })
       await closeSettings()
     }
+    // Memory: notes saved, found and read in a new session, and managed in Settings > Memory.
+    await notesSmoke({ page, scheme, home, work, check })
     check(`no page errors (${scheme})`, errors.length === 0, errors.join('; '))
     await page.close()
   }
