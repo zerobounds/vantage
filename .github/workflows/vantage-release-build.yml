@@ -1,0 +1,160 @@
+# Build a release: the Linux desktop AppImage, the standalone CLI bundle and the icon, with
+# SHA256SUMS and the unsigned release-manifest.json, sealed with the update service URL and keys
+# so the builds work with the updater and with install.sh.
+#
+# This job never sees the release signing key or any other secret. Signing is a separate, offline
+# step on the release manager's computer; vantage-release-upload.yml (or `release.mjs upload`)
+# publishes only what that signature covers. See README.md "Releasing" and "Releasing from GitHub
+# Actions".
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables), all public values:
+#   ZB_DESKTOP_UPDATE_URL     https://updates.<domain>/   (the update service; required unless the run
+#                                                         is started with updates: off)
+#   ZB_UPDATE_PUBLIC_KEYS     release public keys, primary and cold backup, comma separated
+#   ZB_UPDATE_TIMESTAMP_KEYS  the update service's timestamp public key(s)
+#   ZB_UPDATE_KEY_THRESHOLD, ZB_UPDATE_KEY_SERIAL   optional, key rotation (release-config.mjs)
+#   RELEASE_REPO, RELEASE_PRODUCT, RELEASE_PRODUCT_NAME, RELEASE_COMMAND   optional, override product.json
+#   ATTEST_PROVENANCE         "true" to add a GitHub build-provenance attestation for every file
+#                             (public repositories, or private ones on GitHub Enterprise Cloud)
+name: Release build
+
+on:
+  push:
+    # v<version>, e.g. v0.2.3-alpha.2.20261129.1; the version must extend apps/desktop's version
+    # (scripts/release/ci-version.mjs).
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (empty = <product version>.<date>.<run>.<attempt>)
+        type: string
+        required: false
+      floor_serial:
+        description: Update floor, `updater ledger --serial` (empty = the service's /healthz serial)
+        type: string
+        required: false
+      updates:
+        description: Seal the update service into the builds (off = a test build with updates turned off)
+        type: choice
+        options: ['on', 'off']
+        default: 'on'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build linux-x64
+    # 22.04 keeps the glibc floor of the bundled native modules and the AppImage low.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write       # build-provenance attestation (only with ATTEST_PROVENANCE=true)
+      attestations: write
+    env:
+      ZB_DESKTOP_UPDATE_URL: ${{ (github.event_name != 'workflow_dispatch' || inputs.updates == 'on') && vars.ZB_DESKTOP_UPDATE_URL || '' }}
+      ZB_UPDATE_PUBLIC_KEYS: ${{ vars.ZB_UPDATE_PUBLIC_KEYS }}
+      ZB_UPDATE_TIMESTAMP_KEYS: ${{ vars.ZB_UPDATE_TIMESTAMP_KEYS }}
+      ZB_UPDATE_KEY_THRESHOLD: ${{ vars.ZB_UPDATE_KEY_THRESHOLD }}
+      ZB_UPDATE_KEY_SERIAL: ${{ vars.ZB_UPDATE_KEY_SERIAL }}
+      RELEASE_REPO: ${{ vars.RELEASE_REPO }}
+      RELEASE_PRODUCT: ${{ vars.RELEASE_PRODUCT }}
+      RELEASE_PRODUCT_NAME: ${{ vars.RELEASE_PRODUCT_NAME }}
+      RELEASE_COMMAND: ${{ vars.RELEASE_COMMAND }}
+      RELEASE_BUILDER: github-actions ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+      # Telemetry and update notices of the build tools stay off.
+      DO_NOT_TRACK: '1'
+      ELECTRON_BUILDER_DISABLE_UPDATE_CHECK: 'true'
+      NPM_CONFIG_UPDATE_NOTIFIER: 'false'
+    steps:
+      - name: Check the update configuration
+        if: github.event_name != 'workflow_dispatch' || inputs.updates == 'on'
+        run: |
+          missing=
+          for name in ZB_DESKTOP_UPDATE_URL ZB_UPDATE_PUBLIC_KEYS ZB_UPDATE_TIMESTAMP_KEYS; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Set the repository variables$missing (public values), or run the workflow by hand with updates: off for a test build."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from package.json "packageManager".
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve the release version and update floor
+        id: release
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          FLOOR_SERIAL: ${{ inputs.floor_serial }}
+        run: |
+          version=$(node scripts/release/ci-version.mjs)
+          floor=${FLOOR_SERIAL:-}
+          if [ -z "$floor" ] && [ -n "$ZB_DESKTOP_UPDATE_URL" ]; then
+            # The service's current serial: a fresh install then refuses any feed older than this release.
+            floor=$(curl -fsS --proto '=https' --max-time 30 "${ZB_DESKTOP_UPDATE_URL%/}/healthz" | jq -er '.serial')
+          fi
+          floor=${floor:-0}
+          case "$floor" in ''|*[!0-9]*) echo "::error::floor serial must be a non-negative integer, got '$floor'"; exit 1 ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "floor=$floor" >> "$GITHUB_OUTPUT"
+          echo "Release $version, update floor serial $floor"
+
+      - name: Build and package (no signing key in this job)
+        run: node scripts/release/release.mjs build --version "${{ steps.release.outputs.version }}" --floor-serial "${{ steps.release.outputs.floor }}"
+
+      - name: Attest build provenance
+        if: vars.ATTEST_PROVENANCE == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/release/${{ steps.release.outputs.version }}/SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ steps.release.outputs.version }}
+          path: dist/release/${{ steps.release.outputs.version }}/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Next steps
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          {
+            echo "### Release $VERSION built"
+            echo
+            echo '```'
+            cat "dist/release/$VERSION/SHA256SUMS"
+            echo '```'
+            echo
+            echo "Sign it offline, on the release computer (in a checkout of \`$GITHUB_SHA\`):"
+            echo
+            echo '```sh'
+            echo "gh run download $GITHUB_RUN_ID --repo $GITHUB_REPOSITORY --name release-$VERSION --dir dist/release/$VERSION"
+            echo "node scripts/release/release.mjs sign --version $VERSION --key /media/usb/release-signing.key"
+            echo "# then either upload from here:"
+            echo "node scripts/release/release.mjs upload --version $VERSION"
+            echo "# or let GitHub Actions upload exactly these files:"
+            echo "gh workflow run vantage-release-upload.yml --repo $GITHUB_REPOSITORY -f build_run_id=$GITHUB_RUN_ID -f version=$VERSION -f signed_manifest=\"\$(base64 -w0 dist/release/$VERSION/release-manifest.signed)\""
+            echo '```'
+            echo
+            echo "Then offer it on the update service: \`updater publish $VERSION --channel beta --rollout 10 --manifest dist/release/$VERSION/release-manifest.signed\`"
+          } >> "$GITHUB_STEP_SUMMARY"

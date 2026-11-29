@@ -46,6 +46,27 @@ updater publish 1.2.0 --channel beta --rollout 10 --manifest dist/release/1.2.0/
 - `sign` re-hashes every built file against the manifest and `SHA256SUMS`, checks the key is one the builds pin, and writes `release-manifest.signed`. Run it on a separate offline computer (copy `dist/release/<v>` over and back), or with the key on removable media mounted only for this step; a hardware token that signs Ed25519 can stand in for the key file the same way.
 - `upload` verifies the signed manifest against the sealed keys and the files once more before `gh release create`.
 
+### Releasing from GitHub Actions
+
+GitHub can do the `build` and `upload` steps; `sign` stays on the release computer, so the key never reaches GitHub.
+
+1. **Once**, in the repository's Settings > Secrets and variables > Actions > **Variables** (public values): `ZB_DESKTOP_UPDATE_URL`, `ZB_UPDATE_PUBLIC_KEYS`, `ZB_UPDATE_TIMESTAMP_KEYS` (and optionally `ZB_UPDATE_KEY_THRESHOLD`, `ZB_UPDATE_KEY_SERIAL`, `RELEASE_REPO`, `ATTEST_PROVENANCE=true` for a GitHub build-provenance attestation). Under Settings > Environments, create `release` (add required reviewers if you like) with the secret `RELEASES_REPO_TOKEN`: a fine-grained token with Contents read and write on the releases repository only. Run `scripts/release/disable-upstream-workflows.sh` once, so the workflows inherited from DeepSeek Harness (their runners, secrets and publishing targets) do not run; to keep them from starting at all, turn Actions off before the first push and back on after the script.
+2. **Build**: push a tag (`git tag v0.2.3-alpha.2.20261129.1 && git push origin v0.2.3-alpha.2.20261129.1`) or run **Release build** by hand (Actions tab, or `gh workflow run vantage-release-build.yml [-f version=<v>] [-f floor_serial=<n>]`). Without a version it uses `<product version>.<date>.<run>.<attempt>`, which always sorts after the previous build; a version has to extend `apps/desktop/package.json`'s version (or equal it) for installs to update to it. Without `floor_serial` it reads the serial from the service's `/healthz`. The job has no secrets; it runs `release.mjs build` on Ubuntu 22.04 and keeps `dist/release/<v>` as the run's artifact for 30 days. The run summary lists the next commands.
+3. **Sign** on the release computer, in a checkout of the same commit:
+   ```sh
+   gh run download <run id> --name release-<v> --dir dist/release/<v>
+   node scripts/release/release.mjs sign --version <v> --key /media/usb/release-signing.key
+   ```
+4. **Upload**, either `node scripts/release/release.mjs upload --version <v>` from there, or let GitHub upload exactly the files it built:
+   ```sh
+   gh workflow run vantage-release-upload.yml -f build_run_id=<run id> -f version=<v> \
+     -f signed_manifest="$(base64 -w0 dist/release/<v>/release-manifest.signed)"
+   ```
+   The job checks out the build's commit, adds the signature to the build artifact, verifies it against the release keys and every file against the signed hashes (`upload --dry-run`), then creates the release in `RELEASE_REPO`.
+5. **Offer** it on the update service (`updater publish …`); `install.sh`/`install.ps1`, `zb update` and the desktop app only ever see releases offered there.
+
+Only Linux x64 is built (the desktop AppImage and the CLI bundle), as `release.mjs` builds only that target so far.
+
 Product names, the command and the releases repository are in `scripts/release/product.json` (environment overrides: `RELEASE_PRODUCT_NAME`, `RELEASE_PRODUCT`, `RELEASE_COMMAND`, `RELEASE_REPO`); its `product` also names the clients in their User-Agent (`vantage-cli/<v>`, `vantage-desktop/<v>`). Offering a release to users happens on the update service (`updater publish`); see `~/Documents/Updater/README.md`.
 
 ## Signing in
