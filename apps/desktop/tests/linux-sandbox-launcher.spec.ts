@@ -63,9 +63,7 @@ it('honors an explicit --no-sandbox argument as the person\'s own choice', async
 })
 
 it('writes no sandbox switch into the AppImage desktop entry', () => {
-  const config = createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1', DSH_DESKTOP_TARGET_PLATFORM: 'linux', DSH_DESKTOP_TARGET_ARCH: 'x64' }, 'linux', 'x64') as {
-    appImage: { executableArgs?: string[] }
-  }
+  const config = createElectronBuilderConfig({ DSH_DESKTOP_UNSIGNED: '1', DSH_DESKTOP_TARGET_PLATFORM: 'linux', DSH_DESKTOP_TARGET_ARCH: 'x64' }, 'linux', 'x64')
   expect(config.appImage.executableArgs).toEqual([])
 })
 

@@ -17,7 +17,7 @@ export interface Config {
   /** Absolute cookie lifetime in days; default 30, and never longer than this process. */
   cookieMaxAgeDays: number
   /** How long a launch token (`?token=`) stays usable, in minutes; each token works once. Default 15. */
-  launchTokenMaxAgeMinutes: number
+  launchTokenMaxAgeMinutes?: number
 }
 
 /** Validate the lifetimes before preparing the token implementation. */

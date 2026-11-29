@@ -13,7 +13,7 @@ async function startMock(env: Record<string, string>): Promise<{ base: string; r
   })
   mocks.push(child)
   const base = await new Promise<string>((resolve) => {
-    child.stdout!.on('data', (data: Buffer) => { const m = /listening on (\S+)/u.exec(String(data)); if (m) resolve(m[1]) })
+    child.stdout!.on('data', (data: Buffer) => { const m = /listening on (\S+)/u.exec(String(data)); if (m) resolve(m[1] ?? '') })
   })
   return { base, root: base.replace('/api/v1', '') }
 }

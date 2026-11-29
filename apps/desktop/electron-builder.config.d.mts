@@ -33,6 +33,9 @@ export interface DesktopElectronBuilderConfig {
     readonly notarize: boolean
     readonly signIgnore: readonly string[]
   }
+  readonly appImage: {
+    readonly executableArgs: readonly string[]
+  }
   readonly dmg: {
     readonly format: 'ULMO'
     readonly sign: boolean
