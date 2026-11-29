@@ -7,14 +7,16 @@ import { decodeText, encodeText } from '../src/client/html/bytes.ts'
 
 afterEach(() => { vi.restoreAllMocks() })
 
-function run(html: string) {
+function run(html: string, nonce?: string) {
   const open = vi.fn()
   const write = vi.fn<(html: string) => void>()
   const close = vi.fn()
   const createObjectURL = vi.fn<(blob: Blob) => string>().mockImplementation(() => `blob:null/resource-${createObjectURL.mock.calls.length}`)
-  const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'))
+  const opening = /<script(?: nonce="[^"]*")?>/u.exec(html)!
+  const script = html.slice(opening.index + opening[0].length, html.lastIndexOf('</script>'))
   runInNewContext(script, {
-    document: { open, write, close }, URL: { createObjectURL }, Blob, DOMParser, atob, TextDecoder,
+    document: { open, write, close, currentScript: nonce === undefined ? null : { nonce } },
+    URL: { createObjectURL }, Blob, DOMParser, atob, TextDecoder,
   })
   return { open, write, close, createObjectURL, document: new DOMParser().parseFromString(write.mock.calls[0]![0], 'text/html') }
 }
@@ -22,6 +24,15 @@ function run(html: string) {
 const utf8 = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text)
 
 describe('HTML bootstrap', () => {
+  it('passes the parent page nonce to the bootstrap and to every written script', () => {
+    const source = '<!doctype html><html><head></head><body><script>window.a=1</script><script src="x.js"></script></body></html>'
+    const html = createHtmlDocument({ data: utf8(source), assets: [] }, 'pageNonce_1')
+    expect(html).toContain('<script nonce="pageNonce_1">')
+    const result = run(html, 'pageNonce_1')
+    expect([...result.document.querySelectorAll('script')].map(script => script.getAttribute('nonce'))).toEqual(['pageNonce_1', 'pageNonce_1'])
+    expect(createHtmlDocument({ data: utf8(source), assets: [] }, '"><script>')).not.toContain('<script nonce=')
+  })
+
   it('carries UTF-8 and script-ending text as data, then writes the unchanged complete HTML', () => {
     const source = '<!doctype html><html lang="zh"><body>你好<script>window.value="</script><p>文本</p>"</script></body></html>'
     const html = createHtmlDocument({ data: utf8(source), assets: [] })

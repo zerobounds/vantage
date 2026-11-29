@@ -46,7 +46,8 @@ function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResourc
       try {
         const bundle = await packHtml(data, readRelative, controller.signal)
         controller.signal.throwIfAborted()
-        const html = createHtmlDocument(bundle)
+        // The blob document inherits this page's Content Security Policy, which admits scripts by nonce.
+        const html = createHtmlDocument(bundle, document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce || undefined)
         url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
         setFrame({ data, readRelated, url })
       } catch {

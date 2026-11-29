@@ -163,7 +163,10 @@ try {
     body: JSON.stringify({ type: 'client-request', rpcId: 'smoke', method: 'zerobounds/snapshot', payload: { args: {} } }) }).then(r => r.status, () => 0))
   const isolation = await main.evaluate(async () => {
     const body = JSON.stringify({ type: 'client-request', rpcId: 'smoke', method: 'zerobounds/snapshot', payload: { args: {} } })
-    const attack = `<script>(async()=>{const o='${location.origin}/api/zerobounds/';const r={};
+    // The blob document inherits the window's Content Security Policy, which runs no script without the page's nonce;
+    // the probe carries the nonce so the request gate behind it is exercised too.
+    const nonce = document.querySelector('script[nonce]')?.nonce ?? ''
+    const attack = `<script nonce="${nonce}">(async()=>{const o='${location.origin}/api/zerobounds/';const r={};
       for(const [k,init] of [['cors',{method:'POST',headers:{'content-type':'application/json'},body:${JSON.stringify(body)}}],['signOut',{method:'POST',mode:'no-cors',body:${JSON.stringify(body.replace('snapshot', 'signOut'))}}],['get',{}]]){
         try{const x=await fetch(o+k.replace('cors','snapshot').replace('get','snapshot'),init);r[k]=x.type==='opaque'?'opaque':x.status}catch(e){r[k]='blocked'}}
       parent.postMessage({zbFrameIsolation:r},'*')})()<\/script>`
@@ -178,13 +181,26 @@ try {
     document.body.append(frame)
     const framed = await result
     frame.remove()
-    return { framed }
+    // Without the nonce, as previewed HTML has it, the frame's script does not run at all.
+    const plain = document.createElement('iframe')
+    plain.sandbox = 'allow-scripts'
+    plain.style.display = 'none'
+    const ran = new Promise(resolve => {
+      addEventListener('message', function on(event) { if (event.data?.zbPlainScript) { removeEventListener('message', on); resolve(true) } })
+      setTimeout(() => resolve(false), 3000)
+    })
+    plain.src = URL.createObjectURL(new Blob([`<script>parent.postMessage({zbPlainScript:1},'*')<\/script>`], { type: 'text/html' }))
+    document.body.append(plain)
+    const plainRan = await ran
+    plain.remove()
+    return { framed, plainRan }
   })
   check('the application document reaches the Host API', own === 200, `status ${own}`)
   await main.waitForTimeout(1500)
   const keptKey = readFileSync(join(home, '.credentials.yaml'), 'utf8').includes('ZEROBOUNDS_API_KEY')
   check('a sandboxed frame cannot sign the owner out with a simple request', keptKey)
   // `blocked` (no CORS read) or 403 (no launch nonce); a readable 200 would be the owner's answer.
+  check('a script without the page nonce does not run in a frame of the workspace window', isolation.plainRan === false)
   check('a sandboxed frame in the workspace window cannot call the Host API', !isolation.framed.timeout
     && ['blocked', 403].includes(isolation.framed.cors) && ['blocked', 403].includes(isolation.framed.get), JSON.stringify(isolation.framed))
   // The Linux Host runs under a standalone Node, so Electron's Node mode must not reach the commands it runs.
