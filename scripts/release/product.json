@@ -4,5 +4,6 @@
   "command": "zb",
   "releaseRepo": "zerobounds/vantage-releases",
   "updateUrl": "",
-  "publicKeys": []
+  "publicKeys": [],
+  "timestampKeys": []
 }
