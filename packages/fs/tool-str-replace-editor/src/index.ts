@@ -444,7 +444,7 @@ function registerStrReplaceEditor(ctx: Context, config: ResolvedConfig): void {
       path: {
         type: 'string',
         required: true,
-        description: 'Absolute path to file or directory, e.g. `/repo/file.py` or `/repo`.',
+        description: 'Absolute path to a file or directory, e.g. `/path/to/file.py` or `/path/to/dir`.',
       },
       file_text: {
         oneOf: [{ type: 'string' }, { type: 'null' }],

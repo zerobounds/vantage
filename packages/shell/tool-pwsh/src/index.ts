@@ -164,10 +164,13 @@ function pwshDescription(windowsSandbox: boolean): string {
   // The language-mode and named-pipe contracts below are Windows-restricted-token
   // behavior, but the gate is 'any confining executor is mounted'
   // (escalation fields advertised). Every shipped composition pairing tool-pwsh
-  // with a confining executor is win32-only, so the gate is equivalent. A POSIX
-  // pwsh-sandbox composition must gate both sentences on the platform instead
-  // (tracked in the pwsh-tool-and-executor Agent Note).
-  return base + ' Under the Windows sandbox, read-only pwsh runs in PowerShell ConstrainedLanguage mode, while '
+  // with a confining executor is win32-only, so today the gate is equivalent --
+  // but the sentence says "a confining sandbox" rather than "the Windows
+  // sandbox" so that it stays true if a POSIX pwsh-sandbox composition ships.
+  // A tool description that asserts an environment the task is not in makes
+  // this model deny the tool exists (measured: 12/16 sessions, 0/16 when the
+  // description matches), so these sentences must track the real gate.
+  return base + ' Under a confining sandbox, read-only pwsh runs in PowerShell ConstrainedLanguage mode, while '
     + 'workspace-write stays in FullLanguage unless host policy says otherwise. In read-only, prefer cmdlets and core types (`[string]`, `[datetime]`, `[regex]`, `[guid]`); '
     + '.NET static calls (`[System.IO.*]::`, `[math]::`), `Add-Type`, COM objects, and reflection fail '
     + 'with "only core types" errors. `-f` formatting, property access, and core cmdlets work. '

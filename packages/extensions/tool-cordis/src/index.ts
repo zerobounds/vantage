@@ -22,7 +22,7 @@ export function apply(ctx: Context): void {
     name: 'cordis_inspect',
     description: 'Inspect runtime APIs before writing or configuring plugins. Omit query to discover providers, methods, and input schemas; '
       + 'then query an exact entry from that directory. Read-only: cannot invoke business Service methods or modify the runtime. '
-      + 'Client queries require a connected page.',
+      + 'Client queries answer only when a page is connected; without one, query the host side.',
     parameters: {
       query: {
         type: 'object', additionalProperties: false,
