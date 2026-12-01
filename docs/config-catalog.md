@@ -148,7 +148,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-agent-pacing`
 
-- `source`: [`packages/guard/agent-pacing/src/index.ts:69`](../packages/guard/agent-pacing/src/index.ts)
+- `source`: [`packages/guard/agent-pacing/src/index.ts:70`](../packages/guard/agent-pacing/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -186,6 +186,13 @@ export interface Config {
   churnRouting?: boolean
   /** Extra steps a lead may be forced into per turn to collect dropped findings (default 1). */
   maxForcedContinuations?: number
+  /**
+   * Require a file the agent only sampled — grep hits, line ranges — to be read
+   * in full before it may conclude (default true). Measured: 1 whole-file read
+   * in 341 file-touching commands, while the same model handed a whole file
+   * found a verified defect 3 times in 3.
+   */
+  wholeFileBeforeConcluding?: boolean
 }
 
 /** How firmly a guard acts on what it detects. */

@@ -48,12 +48,13 @@ declare module '@deepseek-ai/dsh-llm' {
 import { PacingMeter } from './meter.ts'
 import type { MeterLimits } from './meter.ts'
 import { plainFileRead } from './bash-reads.ts'
+import { SampledFiles, touchOf } from './sampled-files.ts'
 import { findDuplicate, scopeWords } from './scopes.ts'
 import type { Claim } from './scopes.ts'
 import { buildReport, unreported } from './findings.ts'
 import type { Report } from './findings.ts'
 import {
-  bashReadDenial, bashReadNote, checkpointNote, churnRecipe, duplicateScopeDenial, duplicateScopeNote,
+  bashReadDenial, bashReadNote, checkpointNote, churnRecipe, duplicateScopeDenial, duplicateScopeNote, sampledFilesNote,
   emptyFinalMessageNote, readBudgetDenial, readBudgetNote, renderOwnership, unreportedFindingsNote,
 } from './text.ts'
 
@@ -97,6 +98,13 @@ export interface Config {
   churnRouting?: boolean
   /** Extra steps a lead may be forced into per turn to collect dropped findings (default 1). */
   maxForcedContinuations?: number
+  /**
+   * Require a file the agent only sampled — grep hits, line ranges — to be read
+   * in full before it may conclude (default true). Measured: 1 whole-file read
+   * in 341 file-touching commands, while the same model handed a whole file
+   * found a verified defect 3 times in 3.
+   */
+  wholeFileBeforeConcluding?: boolean
 }
 
 const enforcement = (): z<Enforcement> => z.union([z.const('deny'), z.const('warn'), z.const('off')])
@@ -117,6 +125,7 @@ export const Config: z<Config> = z.object({
   relayFindings: z.boolean().default(true),
   churnRouting: z.boolean().default(true),
   maxForcedContinuations: z.natural().default(1),
+  wholeFileBeforeConcluding: z.boolean().default(true),
 })
 
 /**
@@ -136,6 +145,7 @@ interface State {
   readonly unbound: Claim[]
   /** Children of this agent that reported a finding, by child session. */
   readonly reports: Map<SessionId, Report>
+  readonly files: SampledFiles
   /** Text of the last assistant message in the open turn. */
   answer: string
   /** Forced continuations spent on the open turn. */
@@ -200,6 +210,7 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`agent-pacing: invalid scopeOverlap ${scopeOverlap} — must be greater than 0 and at most 1`)
   }
   const maxForcedContinuations = natural(config.maxForcedContinuations, 'maxForcedContinuations')
+  const wholeFileBeforeConcluding = config.wholeFileBeforeConcluding !== false
   const readTools = (config.readTools as string[]).map(wildcardToRegExp)
   const bashTools = (config.bashTools as string[]).map(wildcardToRegExp)
   const subagentTools = (config.subagentTools as string[]).map(wildcardToRegExp)
@@ -215,7 +226,7 @@ export function apply(ctx: Context, config: Config): void {
   function stateOf(agent: Agent): State {
     let state = states.get(agent)
     if (state === undefined) {
-      state = { meter: new PacingMeter(limits), claims: [], unbound: [], reports: new Map(), answer: '', forced: 0 }
+      state = { meter: new PacingMeter(limits), claims: [], unbound: [], reports: new Map(), files: new SampledFiles(), answer: '', forced: 0 }
       states.set(agent, state)
     }
     return state
@@ -295,6 +306,13 @@ export function apply(ctx: Context, config: Config): void {
     if (agent === undefined || exec.parent !== undefined) return []
     const state = stateOf(agent)
     const notes: UserMessage[] = []
+
+    // Which files it has only sampled. Recorded for every call, because the
+    // guard's question at the end is what it committed to, not what it ran.
+    if (wholeFileBeforeConcluding) {
+      const touch = touchOf(exec.name, exec.arguments)
+      if (touch !== undefined) state.files.record(touch.path, touch.touch)
+    }
 
     // A delegation that started: record the area, and show the lead the table.
     if (matches(subagentTools, exec.name)) {
@@ -390,6 +408,22 @@ export function apply(ctx: Context, config: Config): void {
         ? emptyFinalMessageNote(reports.length)
         : unreportedFindingsNote(missing.map(report => ({ agent: report.label, opening: report.opening })))
       agent.steer(note(text, `${missing.length} unreported ${missing.length === 1 ? 'finding' : 'findings'}`))
+    })
+  }
+
+  if (wholeFileBeforeConcluding) {
+    // It picks the right file and then never reads it: 1 whole-file read in 341
+    // file-touching commands. A tendency cannot be trained into that, so this
+    // requires the read instead.
+    ctx.on('agent/turn-stopping', ({ agent }) => {
+      const state = states.get(agent)
+      if (state === undefined) return
+      if (state.forced >= maxForcedContinuations) return
+      const sampled = state.files.sampled()
+      if (sampled.length === 0) return
+      state.forced += 1
+      state.files.clear()
+      agent.steer(note(sampledFilesNote(sampled), `${sampled.length} sampled, not read`))
     })
   }
 

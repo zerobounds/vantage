@@ -140,6 +140,19 @@ export function emptyFinalMessageNote(children: number): string {
     + 'Write the verdict: what was found, where, and what it means.'
 }
 
+/**
+ * The note when an agent is about to conclude on files it only sampled.
+ * @param paths - the files seen in part.
+ * @returns the note.
+ */
+export function sampledFilesNote(paths: readonly string[]): string {
+  const plural = paths.length === 1 ? 'this file' : 'these files'
+  return `You are concluding having only sampled ${plural} — grep hits and line ranges, not the whole of it:\n`
+    + `${paths.map(path => `- ${path}`).join('\n')}\n`
+    + `Read ${paths.length === 1 ? 'it' : 'them'} in full before you answer, or say in your answer which part you did not read `
+    + 'and what that leaves unchecked.'
+}
+
 /** Round a token count to something readable at a glance, without false precision. */
 function approx(tokens: number): string {
   if (tokens < 1_000) return String(tokens)
