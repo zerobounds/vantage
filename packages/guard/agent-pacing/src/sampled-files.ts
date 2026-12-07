@@ -24,6 +24,8 @@ export type Touch = 'sampled' | 'whole'
 /** A grep, or a read bounded to a line range, is a sample and not a read. */
 const RANGE_FLAG = /(?:^|\s)(?:-n\s*\d|--lines?=|\boffset\b|\blimit\b|\bstart_line\b|\bend_line\b)/u
 const SEARCH_TOOL = /grep|search|ripgrep|\brg\b/iu
+/** A shell command that searches by pattern. `find` counts: it is structure-first, not a file read. */
+const SEARCH_COMMAND = /(?:^|[|;&\s])(?:grep|egrep|fgrep|rg|ag|ack|find|awk)\b/u
 
 /**
  * Whether a read tool's arguments bound it to part of a file.
@@ -68,6 +70,25 @@ export function touchOf(tool: string, args: unknown): { path: string; touch: Tou
   return { path, touch: isBoundedRead(args) ? 'sampled' : 'whole' }
 }
 
+/**
+ * Whether a call is a search: it looks for a pattern rather than opening a
+ * named file, so it is what forms a hypothesis about where to read.
+ *
+ * A single-file grep counts — it is still pattern-first — and so does a
+ * tree-wide one with no path at all.
+ * @param tool - the tool's name.
+ * @param args - the tool call's arguments.
+ * @returns true when the call searched.
+ */
+export function isSearch(tool: string, args: unknown): boolean {
+  const record = (args ?? {}) as Record<string, unknown>
+  const command = typeof record.command === 'string' ? record.command : undefined
+  if (command !== undefined) return SEARCH_COMMAND.test(command)
+  if (SEARCH_TOOL.test(tool)) return true
+  // A read tool given a pattern instead of a path is a search by another name.
+  return typeof record.pattern === 'string' || typeof record.query === 'string'
+}
+
 /** Files an agent has touched, and the most complete way it touched each. */
 export class SampledFiles {
   private readonly touched = new Map<string, Touch>()
@@ -89,6 +110,14 @@ export class SampledFiles {
    */
   sampled(): string[] {
     return [...this.touched].filter(([, touch]) => touch === 'sampled').map(([path]) => path)
+  }
+
+  /**
+   * How many distinct files have been touched at all.
+   * @returns the count.
+   */
+  touchedCount(): number {
+    return this.touched.size
   }
 
   /** Forget everything, for a new instruction. */

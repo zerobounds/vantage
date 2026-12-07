@@ -48,13 +48,15 @@ declare module '@deepseek-ai/dsh-llm' {
 import { PacingMeter } from './meter.ts'
 import type { MeterLimits } from './meter.ts'
 import { plainFileRead } from './bash-reads.ts'
-import { SampledFiles, touchOf } from './sampled-files.ts'
+import { SampledFiles, isSearch, touchOf } from './sampled-files.ts'
+import { AreaSweeps, areaOf } from './area-sweeps.ts'
 import { findDuplicate, scopeWords } from './scopes.ts'
 import type { Claim } from './scopes.ts'
 import { buildReport, unreported } from './findings.ts'
 import type { Report } from './findings.ts'
 import {
-  bashReadDenial, bashReadNote, checkpointNote, churnRecipe, duplicateScopeDenial, duplicateScopeNote, sampledFilesNote,
+  areaSweepDenial, areaSweepNote, bashReadDenial, earlyStopNote, bashReadNote, checkpointNote, churnRecipe,
+  duplicateScopeDenial, duplicateScopeNote, sampledFilesNote,
   emptyFinalMessageNote, readBudgetDenial, readBudgetNote, renderOwnership, unreportedFindingsNote,
 } from './text.ts'
 
@@ -105,6 +107,34 @@ export interface Config {
    * found a verified defect 3 times in 3.
    */
   wholeFileBeforeConcluding?: boolean
+  /**
+   * Unguided file reads allowed per directory before a search is required
+   * (default 1: the first file in an area is free, the second needs a search;
+   * 0 turns the guard off).
+   *
+   * Measured blind in unfamiliar trees, this model read 47 files in one
+   * directory against 1 search and found nothing, while a model that finds
+   * bugs blind searches three times for every file it opens. The order is what
+   * differs: reading first means no hypothesis, so nothing read changes what
+   * is opened next.
+   */
+  unguidedReadsPerArea?: number
+  /** What to do with a further unguided read of an area (default `deny`). */
+  areaSweeps?: Enforcement
+  /**
+   * Share of the read budget below which concluding is treated as an early
+   * stop, and the agent is asked once to state its coverage (default 0.33;
+   * 0 turns it off). Needs `readBudgetTokens` set, since it measures against it.
+   *
+   * Measured on one model given 100 real files and a 200-turn budget: it
+   * reported no defect in 15 of 15 sessions and stopped having used 3% to
+   * 26.5% of its budget, opening 0 to 17 of the 100 files. It is not bad at
+   * ranking — the one session that opened the target reached it at rank 3 of
+   * 100 — it simply stops first, and the verdict never says so.
+   */
+  earlyStopFraction?: number
+  /** Distinct files that must have been opened before an early stop is flagged (default 1). */
+  earlyStopMinFiles?: number
 }
 
 const enforcement = (): z<Enforcement> => z.union([z.const('deny'), z.const('warn'), z.const('off')])
@@ -126,6 +156,10 @@ export const Config: z<Config> = z.object({
   churnRouting: z.boolean().default(true),
   maxForcedContinuations: z.natural().default(1),
   wholeFileBeforeConcluding: z.boolean().default(true),
+  unguidedReadsPerArea: z.natural().default(1),
+  areaSweeps: z.union([z.const('deny'), z.const('warn'), z.const('off')]).default('deny'),
+  earlyStopFraction: z.number().default(0.33),
+  earlyStopMinFiles: z.natural().default(1),
 })
 
 /**
@@ -146,6 +180,8 @@ interface State {
   /** Children of this agent that reported a finding, by child session. */
   readonly reports: Map<SessionId, Report>
   readonly files: SampledFiles
+  readonly areas: AreaSweeps
+  sweepDenials: number
   /** Text of the last assistant message in the open turn. */
   answer: string
   /** Forced continuations spent on the open turn. */
@@ -211,6 +247,13 @@ export function apply(ctx: Context, config: Config): void {
   }
   const maxForcedContinuations = natural(config.maxForcedContinuations, 'maxForcedContinuations')
   const wholeFileBeforeConcluding = config.wholeFileBeforeConcluding !== false
+  const unguidedReadsPerArea = natural(config.unguidedReadsPerArea, 'unguidedReadsPerArea')
+  const areaSweeps = config.areaSweeps as Enforcement
+  const earlyStopFraction = config.earlyStopFraction as number
+  if (!(earlyStopFraction >= 0 && earlyStopFraction < 1)) {
+    throw new Error(`agent-pacing: invalid earlyStopFraction ${earlyStopFraction} — must be at least 0 and below 1`)
+  }
+  const earlyStopMinFiles = natural(config.earlyStopMinFiles, 'earlyStopMinFiles')
   const readTools = (config.readTools as string[]).map(wildcardToRegExp)
   const bashTools = (config.bashTools as string[]).map(wildcardToRegExp)
   const subagentTools = (config.subagentTools as string[]).map(wildcardToRegExp)
@@ -226,7 +269,7 @@ export function apply(ctx: Context, config: Config): void {
   function stateOf(agent: Agent): State {
     let state = states.get(agent)
     if (state === undefined) {
-      state = { meter: new PacingMeter(limits), claims: [], unbound: [], reports: new Map(), files: new SampledFiles(), answer: '', forced: 0 }
+      state = { meter: new PacingMeter(limits), claims: [], unbound: [], reports: new Map(), files: new SampledFiles(), areas: new AreaSweeps(), sweepDenials: 0, answer: '', forced: 0 }
       states.set(agent, state)
     }
     return state
@@ -279,6 +322,29 @@ export function apply(ctx: Context, config: Config): void {
         }
       }
     }
+
+    // Paging on through an area nobody has searched. The first read of an area
+    // is free — one read is how you learn what the area is — and this would be
+    // the second. It refuses after the budget because a blown budget is not
+    // answered by searching either.
+    if (areaSweeps === 'deny' && unguidedReadsPerArea > 0) {
+      const state = stateOf(agent)
+      const touch = touchOf(exec.name, exec.arguments)
+      if (touch?.touch === 'whole' && state.areas.needsSearch(touch.path, unguidedReadsPerArea)) {
+        // Searching is always available, so this is not a deadlock — but a
+        // model that will not take the exit should not be held at it forever,
+        // and blocking a call the read budget has just given way to would hold
+        // it at the same point by a second hand.
+        if (state.sweepDenials < limits.maxConsecutiveDenials && !state.meter.gaveWay()) {
+          state.sweepDenials += 1
+          return {
+            kind: 'deny',
+            reason: areaSweepDenial(touch.path, areaOf(touch.path), state.areas.countIn(touch.path)),
+            info: { name: 'AgentPacingError', code: 'PACING_SEARCH_FIRST' },
+          }
+        }
+      }
+    }
     return next()
   })
 
@@ -309,9 +375,22 @@ export function apply(ctx: Context, config: Config): void {
 
     // Which files it has only sampled. Recorded for every call, because the
     // guard's question at the end is what it committed to, not what it ran.
-    if (wholeFileBeforeConcluding) {
-      const touch = touchOf(exec.name, exec.arguments)
-      if (touch !== undefined) state.files.record(touch.path, touch.touch)
+    const touch = touchOf(exec.name, exec.arguments)
+    if (wholeFileBeforeConcluding && touch !== undefined) state.files.record(touch.path, touch.touch)
+
+    // Order within an area: a search anywhere clears the whole sweep, because a
+    // tree-wide grep informs every folder and re-searching per folder is waste.
+    if (unguidedReadsPerArea > 0 && areaSweeps !== 'off') {
+      if (isSearch(exec.name, exec.arguments)) {
+        state.areas.searched()
+        state.sweepDenials = 0
+      } else if (touch?.touch === 'whole') {
+        state.areas.read(touch.path)
+        if (areaSweeps === 'warn' && state.areas.needsSearch(touch.path, unguidedReadsPerArea)) {
+          notes.push(note(areaSweepNote(touch.path, areaOf(touch.path), state.areas.countIn(touch.path)),
+            `${areaOf(touch.path)} unsearched`))
+        }
+      }
     }
 
     // A delegation that started: record the area, and show the lead the table.
@@ -424,6 +503,24 @@ export function apply(ctx: Context, config: Config): void {
       state.forced += 1
       state.files.clear()
       agent.steer(note(sampledFilesNote(sampled), `${sampled.length} sampled, not read`))
+    })
+  }
+
+  if (earlyStopFraction > 0 && limits.readBudgetTokens > 0) {
+    // Giving up with the allowance untouched, and a verdict that does not say
+    // so. This asks for the coverage statement rather than forbidding the
+    // negative: "nothing in the part I looked at" is a fair answer, and
+    // "nothing here" over 83 unopened files is not the same claim.
+    ctx.on('agent/turn-stopping', ({ agent }) => {
+      const state = states.get(agent)
+      if (state === undefined) return
+      if (state.forced >= maxForcedContinuations) return
+      const used = state.meter.intake
+      if (state.files.touchedCount() < earlyStopMinFiles) return
+      if (used >= limits.readBudgetTokens * earlyStopFraction) return
+      state.forced += 1
+      agent.steer(note(earlyStopNote(state.files.touchedCount(), used, limits.readBudgetTokens),
+        `stopped at ${Math.max(1, Math.round((used / limits.readBudgetTokens) * 100))}% of budget`))
     })
   }
 

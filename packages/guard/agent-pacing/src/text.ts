@@ -153,6 +153,50 @@ export function sampledFilesNote(paths: readonly string[]): string {
     + 'and what that leaves unchecked.'
 }
 
+/**
+ * The denial when an agent would page on through an area it has not searched.
+ * @param path - the file it tried to read.
+ * @param area - the directory holding it.
+ * @param read - how many files it has read there since its last search.
+ * @returns the denial reason.
+ */
+export function areaSweepDenial(path: string, area: string, read: number): string {
+  return `You have read ${read} file${read === 1 ? '' : 's'} in \`${area}\` without searching it, and `
+    + `\`${path}\` would be the next.\n`
+    + 'Search the area before reading further: grep for the thing you suspect — the sink, the free, '
+    + 'the assert, the field — and then read the function that contains a hit.\n'
+    + 'Reading files in the order you found them means nothing you read changes what you open next, '
+    + 'so a lead never forms and never dies.'
+}
+
+/** The advisory form of {@link areaSweepDenial}, used when `areaSweeps` is `warn`. */
+export function areaSweepNote(path: string, area: string, read: number): string {
+  return `That is ${read} file${read === 1 ? '' : 's'} read in \`${area}\` with no search of it `
+    + `(most recently \`${path}\`).\n`
+    + 'Before opening another, grep the area for what you suspect and read where it hits — '
+    + 'otherwise nothing you read changes what you open next.'
+}
+
+/**
+ * The note when an agent concludes early, with most of its reading allowance
+ * untouched. It states the numbers, because the shape of this failure is a
+ * confident verdict whose narrowness is invisible in the answer.
+ * @param files - distinct files opened.
+ * @param used - tokens of tool output taken in.
+ * @param budget - the read budget.
+ * @returns the note.
+ */
+export function earlyStopNote(files: number, used: number, budget: number): string {
+  const share = Math.max(1, Math.round((used / budget) * 100))
+  return `You are concluding after ${files} file${files === 1 ? '' : 's'}, having used about `
+    + `${share}% of your ${approx(budget)}-token reading allowance.\n`
+    + 'If the work is genuinely finished, say what you covered and what you did not: how many of the '
+    + 'candidate files you examined, and which areas you left unread.\n'
+    + 'A negative verdict that does not state its coverage reads as "there is nothing here" when what '
+    + 'it supports is "there is nothing in the part I looked at". If you are not finished, keep going — '
+    + 'the allowance is there to be used.'
+}
+
 /** Round a token count to something readable at a glance, without false precision. */
 function approx(tokens: number): string {
   if (tokens < 1_000) return String(tokens)

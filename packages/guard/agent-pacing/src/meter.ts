@@ -135,6 +135,17 @@ export class PacingMeter {
     return this.blocked && this.denials < this.limits.maxConsecutiveDenials
   }
 
+  /**
+   * Whether the meter is over budget but has already given way, so this call
+   * is passing only because an uncapped refusal would be a deadlock. Another
+   * guard that blocks it now would undo that, and the agent would be held at
+   * the same point by a second hand.
+   * @returns true when the give-way is what let this call through.
+   */
+  gaveWay(): boolean {
+    return this.blocked && this.denials >= this.limits.maxConsecutiveDenials
+  }
+
   /** Count one refusal issued. */
   refused(): void {
     this.denials += 1

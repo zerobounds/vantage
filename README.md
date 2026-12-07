@@ -46,26 +46,13 @@ updater publish 1.2.0 --channel beta --rollout 10 --manifest dist/release/1.2.0/
 - `sign` re-hashes every built file against the manifest and `SHA256SUMS`, checks the key is one the builds pin, and writes `release-manifest.signed`. Run it on a separate offline computer (copy `dist/release/<v>` over and back), or with the key on removable media mounted only for this step; a hardware token that signs Ed25519 can stand in for the key file the same way.
 - `upload` verifies the signed manifest against the sealed keys and the files once more before `gh release create`.
 
-### Releasing from GitHub Actions
+### Unsigned builds from GitHub Actions
 
-GitHub can do the `build` and `upload` steps; `sign` stays on the release computer, so the key never reaches GitHub.
+The [Unsigned desktop build](.github/workflows/vantage-release-build.yml) workflow runs only through **Actions → Unsigned desktop build → Run workflow**. It does not run on pushes, pull requests, or tags. Select `win-x64` (the default), `linux-x64`, `mac-arm64` (Apple Silicon), or `all`; `all` builds one platform at a time, and a new run on the same branch cancels the previous run.
 
-1. **Once**, in the repository's Settings > Secrets and variables > Actions > **Variables** (public values): `ZB_DESKTOP_UPDATE_URL`, `ZB_UPDATE_PUBLIC_KEYS`, `ZB_UPDATE_TIMESTAMP_KEYS` (and optionally `ZB_UPDATE_KEY_THRESHOLD`, `ZB_UPDATE_KEY_SERIAL`, `RELEASE_REPO`, `ATTEST_PROVENANCE=true` for a GitHub build-provenance attestation). Under Settings > Environments, create `release` (add required reviewers if you like) with the secret `RELEASES_REPO_TOKEN`: a fine-grained token with Contents read and write on the releases repository only. The workflows inherited from DeepSeek Harness have been removed from this fork: only `vantage-release-build` and `vantage-release-upload` remain, so nothing runs on an ordinary push.
-2. **Build**: push a tag (`git tag v0.2.3-alpha.2.20261129.1 && git push origin v0.2.3-alpha.2.20261129.1`) or run **Release build** by hand (Actions tab, or `gh workflow run vantage-release-build.yml [-f version=<v>] [-f floor_serial=<n>]`). Without a version it uses `<product version>.<date>.<run>.<attempt>`, which always sorts after the previous build; a version has to extend `apps/desktop/package.json`'s version (or equal it) for installs to update to it. Without `floor_serial` it reads the serial from the service's `/healthz`. The job has no secrets; it runs `release.mjs build` on Ubuntu 22.04 and keeps `dist/release/<v>` as the run's artifact for 30 days. The run summary lists the next commands.
-3. **Sign** on the release computer, in a checkout of the same commit:
-   ```sh
-   gh run download <run id> --name release-<v> --dir dist/release/<v>
-   node scripts/release/release.mjs sign --version <v> --key /media/usb/release-signing.key
-   ```
-4. **Upload**, either `node scripts/release/release.mjs upload --version <v>` from there, or let GitHub upload exactly the files it built:
-   ```sh
-   gh workflow run vantage-release-upload.yml -f build_run_id=<run id> -f version=<v> \
-     -f signed_manifest="$(base64 -w0 dist/release/<v>/release-manifest.signed)"
-   ```
-   The job checks out the build's commit, adds the signature to the build artifact, verifies it against the release keys and every file against the signed hashes (`upload --dry-run`), then creates the release in `RELEASE_REPO`.
-5. **Offer** it on the update service (`updater publish …`); `install.sh`/`install.ps1`, `zb update` and the desktop app only ever see releases offered there.
+Download the installer from the completed run's **Artifacts**: Windows `.exe`, Linux `.AppImage`, or macOS `.dmg`. Artifacts are retained for seven days. Builds use the checked-out application version and require no repository variables, secrets, updater URL, or signing certificate. Updates stay disabled. macOS uses a local ad-hoc signature so the modified application can launch; it is not notarized.
 
-Only Linux x64 is built (the desktop AppImage and the CLI bundle), as `release.mjs` builds only that target so far.
+This workflow does not publish GitHub releases or produce signed updater manifests. The release commands above remain the separate Linux-only path for publishing updater releases. Native Windows and macOS build results must be checked in Actions; the Linux AppImage packaging and runtime checks have been exercised locally.
 
 Product names, the command and the releases repository are in `scripts/release/product.json` (environment overrides: `RELEASE_PRODUCT_NAME`, `RELEASE_PRODUCT`, `RELEASE_COMMAND`, `RELEASE_REPO`); its `product` also names the clients in their User-Agent (`vantage-cli/<v>`, `vantage-desktop/<v>`). Offering a release to users happens on the update service (`updater publish`); see `~/Documents/Updater/README.md`.
 
@@ -151,7 +138,7 @@ The packaged app has no developer tools (no menu item, no F12). Start it with `Z
 
 **Hardening.** Packaged builds refuse to start with `--remote-debugging-port`/`--remote-debugging-pipe` or `--inspect*`/`--debug*` (test builds made with `ZB_DESKTOP_TEST_ALLOW_REMOTE_DEBUGGING=1`, which `release.mjs` refuses, allow remote debugging for the desktop update e2e). The Electron fuses turn off `NODE_OPTIONS`, Node's inspector arguments and extra `file:` privileges, load the app only from `app.asar`, and validate the ASAR's embedded integrity on macOS and Windows (Electron has no Linux support for it). `runAsNode` stays on, because the Host runs Electron in Node mode on macOS and Windows and the bundled `zb` launcher does too; on Linux the Host runs under the bundled standalone Node. The Host is started without `NODE_OPTIONS` (so commands it runs do not get yours either). install.sh installs the AppImage as `~/.local/share/vantage/desktop/vantage.AppImage`, a name without a version, which electron-updater replaces in place, so the desktop entry keeps working across updates. The service is in `~/Documents/Updater` (its README describes the formats); `apps/desktop/src/update-verification.ts` is the gate. The beta channel is the desktop's development (`nightly`) setting.
 
-The Windows and macOS configurations are branded too (`org.zerobounds.harness`, Z icons), but they are not built or tested here.
+For unsigned Windows and Apple Silicon macOS builds, use [GitHub Actions](#unsigned-builds-from-github-actions).
 
 ## Sandbox and safety defaults
 

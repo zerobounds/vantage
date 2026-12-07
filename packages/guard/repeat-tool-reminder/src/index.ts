@@ -19,7 +19,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
-import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { PostToolDecision, PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 
 export const name = 'repeat-tool-reminder'
 
@@ -47,6 +47,17 @@ export interface Config {
    * always compares the FULL canonical string).
    */
   argumentsPreviewChars?: number
+  /**
+   * Consecutive identical calls after which the call is denied rather than
+   * reminded (default 12; 0 keeps the guard purely advisory).
+   *
+   * The reminders are advisory by design, and a model that disregards them
+   * does not stop: one measured session re-issued the same read for 178
+   * consecutive turns, past 177 reminders, and ended only when a human killed
+   * it. The ceiling sits well above the last reminder so a deliberate poll or
+   * retry is unaffected, and any call with different arguments resets it.
+   */
+  denyAfter?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -54,6 +65,7 @@ export const Config: z<Config> = z.object({
   include: z.array(z.string()).default([]),
   exclude: z.array(z.string()).default([]),
   argumentsPreviewChars: z.number().default(500),
+  denyAfter: z.natural().default(12),
 })
 
 /**
@@ -62,6 +74,22 @@ export const Config: z<Config> = z.object({
  * render as a user prompt in derived history).
  */
 const REMINDER_SOURCE: MessageSource = { kind: 'repeat-tool-reminder' }
+
+/**
+ * The text of the denial at `denyAfter`. It names the count, because the model
+ * has by then been reminded several times and the number is the evidence that
+ * the reminders were not acted on.
+ * @param tool - the repeated tool's name.
+ * @param count - how many identical calls have already run.
+ * @returns the denial reason.
+ */
+function repeatDenial(tool: string, count: number): string {
+  return `\`${tool}\` has already run ${count} times with these exact arguments and is not making progress.\n`
+    + 'This call is blocked, not delayed: repeating it cannot return anything the previous '
+    + `${count} did not.\n`
+    + 'Change the arguments, use a different tool, or stop and report what you have — including '
+    + 'what you were unable to establish.'
+}
 
 /**
  * The gentle first-threshold reminder. Keyed to `thresholds[0]`, not a literal
@@ -177,6 +205,14 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`repeat-tool-reminder: invalid argumentsPreviewChars ${argumentsPreviewChars} — must be an integer >= 1`)
   }
 
+  const denyAfter = config.denyAfter as number
+  if (!Number.isInteger(denyAfter) || denyAfter < 0) {
+    throw new Error(`repeat-tool-reminder: invalid denyAfter ${denyAfter} — must be an integer >= 0`)
+  }
+  if (denyAfter > 0 && denyAfter <= Math.max(...thresholds)) {
+    throw new Error(`repeat-tool-reminder: denyAfter ${denyAfter} must exceed the last reminder threshold ${Math.max(...thresholds)}`)
+  }
+
   const chains = new WeakMap<Agent, Chain>()
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
@@ -208,6 +244,25 @@ export function apply(ctx: Context, config: Config): void {
     return createUserMessage({
       content: [{ type: 'text', text }],
       source: { ...REMINDER_SOURCE, form: 'notice', summary: `${exec.name} × ${count}` },
+    })
+  }
+
+  if (denyAfter > 0) {
+    // The reminders are advisory and a model that ignores them does not stop on
+    // its own, so the ceiling is a block. It sits above every reminder, and any
+    // call with different arguments resets the chain, so a deliberate poll or
+    // retry loop reaches it only by making no change at all.
+    ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
+      if (!exec.agent || exec.parent !== undefined) return next()
+      if (!tracked(exec.name)) return next()
+      const chain = chains.get(exec.agent)
+      const key = JSON.stringify([exec.name, canonicalize(exec.arguments)])
+      if (chain === undefined || chain.key !== key || chain.count < denyAfter) return next()
+      return {
+        kind: 'deny',
+        reason: repeatDenial(exec.name, chain.count),
+        info: { name: 'RepeatToolError', code: 'REPEAT_TOOL_CEILING' },
+      }
     })
   }
 

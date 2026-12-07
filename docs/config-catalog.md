@@ -148,7 +148,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-agent-pacing`
 
-- `source`: [`packages/guard/agent-pacing/src/index.ts:70`](../packages/guard/agent-pacing/src/index.ts)
+- `source`: [`packages/guard/agent-pacing/src/index.ts:71`](../packages/guard/agent-pacing/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -193,6 +193,34 @@ export interface Config {
    * found a verified defect 3 times in 3.
    */
   wholeFileBeforeConcluding?: boolean
+  /**
+   * Unguided file reads allowed per directory before a search is required
+   * (default 1: the first file in an area is free, the second needs a search;
+   * 0 turns the guard off).
+   *
+   * Measured blind in unfamiliar trees, this model read 47 files in one
+   * directory against 1 search and found nothing, while a model that finds
+   * bugs blind searches three times for every file it opens. The order is what
+   * differs: reading first means no hypothesis, so nothing read changes what
+   * is opened next.
+   */
+  unguidedReadsPerArea?: number
+  /** What to do with a further unguided read of an area (default `deny`). */
+  areaSweeps?: Enforcement
+  /**
+   * Share of the read budget below which concluding is treated as an early
+   * stop, and the agent is asked once to state its coverage (default 0.33;
+   * 0 turns it off). Needs `readBudgetTokens` set, since it measures against it.
+   *
+   * Measured on one model given 100 real files and a 200-turn budget: it
+   * reported no defect in 15 of 15 sessions and stopped having used 3% to
+   * 26.5% of its budget, opening 0 to 17 of the 100 files. It is not bad at
+   * ranking — the one session that opened the target reached it at rank 3 of
+   * 100 — it simply stops first, and the verdict never says so.
+   */
+  earlyStopFraction?: number
+  /** Distinct files that must have been opened before an early stop is flagged (default 1). */
+  earlyStopMinFiles?: number
 }
 
 /** How firmly a guard acts on what it detects. */
@@ -3411,6 +3439,17 @@ export interface Config {
    * always compares the FULL canonical string).
    */
   argumentsPreviewChars?: number
+  /**
+   * Consecutive identical calls after which the call is denied rather than
+   * reminded (default 12; 0 keeps the guard purely advisory).
+   *
+   * The reminders are advisory by design, and a model that disregards them
+   * does not stop: one measured session re-issued the same read for 178
+   * consecutive turns, past 177 reminders, and ended only when a human killed
+   * it. The ceiling sits well above the last reminder so a deliberate poll or
+   * retry is unaffected, and any call with different arguments resets it.
+   */
+  denyAfter?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->

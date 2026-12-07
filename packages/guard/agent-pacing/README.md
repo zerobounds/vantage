@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package makes a long agent run stop and account for itself, and keeps a fleet's findings from being dropped. Five guards act at counted boundaries rather than through standing instructions: an interim-synthesis note every 15 tool calls, a read budget that asks for a synthesis and then refuses further reading, a refusal of bash commands that only read one file, an ownership table giving each delegated area one sub-agent, and a check that a lead's answer carries what its sub-agents reported. Counts are per agent and cleared by a new user message. The `dsh` base bundle enables all five.
+This package makes a long agent run stop and account for itself, and keeps a fleet's findings from being dropped. Eight guards act at counted boundaries rather than through standing instructions: an interim-synthesis note every 15 tool calls, a read budget that asks for a synthesis and then refuses further reading, a refusal of bash commands that only read one file, an ownership table giving each delegated area one sub-agent, a check that a lead's answer carries what its sub-agents reported, a requirement that a file opened as a candidate be read in full before the agent concludes, a requirement that an area be searched before a second file in it is opened, and a coverage statement asked for when a run concludes with most of its reading allowance untouched. Counts are per agent and cleared by a new user message. **The `dsh` base bundle depends on this package but does not enable it** — no bundle carries an `agent-pacing` row, so every guard here is inert until one is added. See below for the row.
 
 ## Table of Contents
 
@@ -33,6 +33,8 @@ Choose it when a run's failure mode is reading without concluding, or a fleet's 
 
 ### Setting the counts and firmness
 
+Add this row to a bundle's `cordis.patch.yml` to turn the guards on; without it the package ships, installs and never loads:
+
 ```yaml
 - name: '@deepseek-ai/dsh-agent-pacing'
   config:
@@ -43,6 +45,11 @@ Choose it when a run's failure mode is reading without concluding, or a fleet's 
     duplicateScopes: deny         # deny | warn | off
     relayFindings: true
     churnRouting: true
+    wholeFileBeforeConcluding: true
+    unguidedReadsPerArea: 1       # 0 turns the area guard off
+    areaSweeps: deny              # deny | warn | off
+    earlyStopFraction: 0.33       # 0 turns the coverage ask off
+    earlyStopMinFiles: 1
 ```
 
 Every count of 0 turns its guard off, and `deny`/`warn`/`off` sets how firmly the two refusing guards act. `readTools`, `bashTools` and `subagentTools` are `*`-wildcard patterns over tool names at call time, so a pattern matching no registered tool stays legal. Misconfiguration fails at plugin load rather than falling back silently.
@@ -209,6 +216,36 @@ Zero unless a sub-agent reported a finding and the lead's answer omitted it. One
 #### KV Cache effect
 
 Append-only; the steered input follows the reusable request prefix, and the extra step reuses it.
+
+### Sampled-file steer
+
+A file is *sampled* when the agent searched it or read a bounded range of it, and *read* when it took the whole file. On turn-stopping, an agent still holding sampled files is steered once, naming them, bounded by `maxForcedContinuations`. A file read whole is never re-listed, in either order: having seen the file, a later grep of it does not un-see it.
+
+The guard exists because of a measurement on one model over 13 real-scale audit sessions: of 341 file-touching commands, exactly one was a whole-file read. It chose the right file — a structural probe opened 13 of 13 sessions, and the defective file ranked 3rd to 5th of 8 — then grepped it, sampled three or four narrow windows covering 2-23% of the area, and moved on. Handed the same file whole, it produced a verified defect in 3 of 3 hand-adjudicated cases. A behaviour occurring once in 341 commands leaves nothing for training to reinforce, so this is a policy rather than a tendency.
+
+### Area-sweep refusal
+
+The first file opened in a directory is free: one read is how an agent learns what an area is. Opening a second file in the same directory is refused unless a search has happened since, and a search anywhere clears every area, because a tree-wide grep informs the whole sweep.
+
+It refuses after the read budget, since a blown budget is not answered by searching either, and it stands down when the budget has just given way — blocking a call another guard deliberately let through would hold the agent at the same point by a second hand. It has its own give-way at `maxConsecutiveDenials`, reset by an actual search.
+
+The measurement behind it, from the same model hunting blind in unfamiliar trees:
+
+```
+hw/i2c    (11k lines)   48 turns   47 reads    1 grep   0 findings
+hw/scsi   (200 cap)    200 turns  199 reads    1 grep   0 findings, no verdict
+whole tree (300 cap)   300 turns  271 reads   47 greps  0 findings
+```
+
+A model that does find defects blind inverts that ratio — 91 searches to 30 reads, and a verified live bug. The difference is order, not stamina: reading before searching means never forming the hypothesis that says what to look for, so each file is opened on its name alone and nothing read changes what is opened next. A lead never forms and never dies.
+
+### Early-stop coverage ask
+
+A run that opens files and then concludes with less than `earlyStopFraction` of its read budget spent is asked once — bounded by `maxForcedContinuations`, and sharing that allowance with the steers above — to say what it covered and what it did not. It needs `readBudgetTokens` set, since it measures against it.
+
+It asks for scope rather than forbidding a negative verdict. "There is nothing in the part I looked at" is a fair answer; "there is nothing here" over 83 unopened files is a different claim, and the difference is invisible in an answer that states neither.
+
+The measurement: given 100 real files at real paths, one real defect, and a 200-turn budget, one model reported no defect in 15 of 15 sessions, opening 0 to 17 of the 100 files and stopping having used 3%, 5%, 8%, 9.5%, 9.5%, 10%, 10.5%, 11.5%, 12.5%, 14%, 14.5%, 19%, 20.5%, 22% and 26.5% of its budget. It is not weak at ranking — the one session that opened the target reached it at rank 3 of 100, against a chance rank of 50 — and it searches the tree rather than guessing from filenames. It stops first, and the verdict never says so.
 
 ## Known Limitations and Deferred Work
 

@@ -9,8 +9,8 @@
   en: 21c01d725a91f8c1
   zh: 24779f95d8c0ccd4
 /deepseek-ai-dsh-agent-pacing/summary:
-  en: dcdf976a9506187e
-  zh: 2543ed36baa08944
+  en: 15c7bc6d096d4ea4
+  zh: 05518c459d06cf18
 /deepseek-ai-dsh-agent-pacing/table-of-contents:
   en: d152484eb41ac6b4
   zh: 08a967488634f3a2
@@ -21,8 +21,8 @@
   en: afc9f6992ec23842
   zh: 9d61277047cb6082
 /deepseek-ai-dsh-agent-pacing/use-this-package/setting-the-counts-and-firmness:
-  en: 6923e3a61673ed97
-  zh: 418c708216cc2f65
+  en: 3702a4f52e87e4d3
+  zh: 21f5884513d5899e
 /deepseek-ai-dsh-agent-pacing/use-this-package/routing-a-fleet-by-recent-churn:
   en: eebcc00df9859794
   zh: 8a3a27ecb2636b4a
@@ -116,6 +116,15 @@
 /deepseek-ai-dsh-agent-pacing/model-experience/dropped-finding-steer/kv-cache-effect:
   en: c217e644b690e184
   zh: ecd89c6427a6bbfe
+/deepseek-ai-dsh-agent-pacing/model-experience/sampled-file-steer:
+  en: a88e2ab266d512a3
+  zh: 47d0c5f425bb029f
+/deepseek-ai-dsh-agent-pacing/model-experience/area-sweep-refusal:
+  en: a9d8ad6260215cda
+  zh: 628bd73e178fdc94
+/deepseek-ai-dsh-agent-pacing/model-experience/early-stop-coverage-ask:
+  en: 518c2e3dc60cac60
+  zh: 42899c3d6d19a00d
 /deepseek-ai-dsh-agent-pacing/known-limitations-and-deferred-work:
   en: 10b9d70ec6bf9c1f
   zh: 1f2c21cf7d9f7d24
