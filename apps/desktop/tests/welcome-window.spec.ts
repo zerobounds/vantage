@@ -1,15 +1,12 @@
-import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { needsWelcome, WELCOME_IPC } from '../src/welcome-api.ts'
 
 const electron = vi.hoisted(() => ({
   create: vi.fn<(options: unknown) => ReturnType<typeof createWindow>>(),
-  root: '/desktop-app',
   handlers: new Map<string, (event: unknown, value?: unknown, attributes?: unknown) => Promise<unknown>>(),
 }))
 vi.mock('electron', () => ({
-  app: { getAppPath: () => electron.root },
   nativeTheme: { shouldUseDarkColors: false, on: vi.fn(), removeListener: vi.fn() },
   BrowserWindow: vi.fn(function (options: unknown) { return electron.create(options) }),
   ipcMain: {
@@ -30,7 +27,7 @@ function createWindow() {
       setWindowOpenHandler: vi.fn<(handler: () => { action: string }) => void>(),
       on: vi.fn<(name: string, handler: (event: { preventDefault(): void }) => void) => void>(),
     },
-    loadFile: vi.fn<(path: string) => Promise<undefined>>().mockResolvedValue(undefined),
+    loadURL: vi.fn<(path: string) => Promise<undefined>>().mockResolvedValue(undefined),
     isDestroyed: vi.fn().mockReturnValue(false),
     setBackgroundColor: vi.fn(),
     destroy: vi.fn(),
@@ -77,14 +74,14 @@ describe('desktop welcome window', () => {
     }
   })
 
-  it('waits for its local document and blocks renderer navigation', async () => {
+  it('waits for its internal welcome document and blocks renderer navigation', async () => {
     const window = createWindow()
     const loaded = Promise.withResolvers<undefined>()
-    window.loadFile.mockReturnValue(loaded.promise)
+    window.loadURL.mockReturnValue(loaded.promise)
     electron.create.mockReturnValue(window)
     const opening = openWelcomeWindow(resolveDesktopLocale('en'), operations)
     expect(window.show).not.toHaveBeenCalled()
-    expect(window.loadFile).toHaveBeenCalledWith(join(electron.root, 'renderer', 'welcome.html'))
+    expect(window.loadURL).toHaveBeenCalledWith('dsh-app://shell/welcome.html')
     expect(window.webContents.setWindowOpenHandler.mock.calls[0]![0]()).toEqual({ action: 'deny' })
     const event = { preventDefault: vi.fn() }
     window.webContents.on.mock.calls[0]![1](event)
@@ -96,7 +93,7 @@ describe('desktop welcome window', () => {
 
   it('destroys a window whose document fails to load', async () => {
     const window = createWindow()
-    window.loadFile.mockRejectedValue(new Error('missing welcome document'))
+    window.loadURL.mockRejectedValue(new Error('missing welcome document'))
     electron.create.mockReturnValue(window)
     await expect(openWelcomeWindow(resolveDesktopLocale('en'), operations)).rejects.toThrow('missing welcome document')
     expect(window.destroy).toHaveBeenCalledOnce()
@@ -148,7 +145,7 @@ describe('desktop welcome window', () => {
     const previous = createWindow()
     const current = createWindow()
     const loaded = Promise.withResolvers<undefined>()
-    previous.loadFile.mockReturnValue(loaded.promise)
+    previous.loadURL.mockReturnValue(loaded.promise)
     electron.create.mockReturnValueOnce(previous).mockReturnValueOnce(current)
     const opening = openWelcomeWindow(resolveDesktopLocale('en'), operations)
     await openWelcomeWindow(resolveDesktopLocale('en'), operations)

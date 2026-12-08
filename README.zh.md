@@ -77,6 +77,8 @@ pnpm dsh web
 
 面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
 
+<a id="desktop-app-linux"></a>
+
 ### 通过 GitHub Actions 构建未签名应用
 
 [Unsigned desktop build](.github/workflows/vantage-release-build.yml) 工作流仅通过 **Actions → Unsigned desktop build → Run workflow** 手动运行，不会在推送、拉取请求或标签事件中触发。可选择 `win-x64`（默认）、`linux-x64`、`mac-arm64`（Apple Silicon）或 `all`；`all` 逐个平台构建，同一分支的新运行会取消上一次运行。

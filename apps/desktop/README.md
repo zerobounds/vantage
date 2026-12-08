@@ -157,7 +157,7 @@ The file-drag bridge accepts arbitrary file bytes or Session-scoped resource ref
 
 Only the main application window enables `<webview>`. Guest attachment must match a main-issued lease and partition; guests keep sandbox, context isolation and Web security without Node integration or guest preload. Browser IPC listeners are created only for the application document. [Sidebar Browser](../../packages/client/ui-sidebar-browser/README.md) describes storage grouping and guest limitations; Host authentication remains required independently of URL filtering.
 
-The `dsh-app://shell/` origin serves packaged update documents, scripts, and styles without contacting the Host. Static requests retain GET/HEAD, path-containment, and MIME handling; each update document keeps its isolated preload and owned-window IPC checks.
+The `dsh-app://shell/` origin serves the packaged welcome and update documents without contacting the Host. Welcome scripts, styles, and fonts are mounted under `/lib/welcome/` from their own asset directory. Static requests retain GET/HEAD, path-containment, and MIME handling; each document keeps its isolated preload and owned-window IPC checks. The welcome window uses this protocol with file-protocol extra privileges disabled.
 
 The product UI retains Web actions, including "Open In..." through the shared authenticated HTTP routes. Desktop uses Web's automatic directory-picker selection and initializes new profiles with the shared Web template's bundles.
 

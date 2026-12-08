@@ -38,14 +38,17 @@ export function desktopDocumentPolicy(nonce: string): string {
 /**
  * Read an application-owned static asset; the index waits for asynchronous Host injections.
  * @param request - Local application request.
- * @param root - Packaged Web dist directory.
+ * @param root - Packaged directory containing the requested documents or assets.
+ * @param pathPrefix - URL directory mounted at root, without a trailing slash; empty by default.
  * @returns Static response, or a missing/invalid path response.
  */
-export async function serveWebDocument(request: Request, root: string): Promise<Response> {
+export async function serveWebDocument(request: Request, root: string, pathPrefix = ''): Promise<Response> {
   if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 })
   const url = new URL(request.url)
   let pathname: string
   try { pathname = decodeURIComponent(url.pathname) } catch { return new Response(null, { status: 400 }) }
+  if (pathPrefix !== '' && !pathname.startsWith(pathPrefix + '/')) return new Response(null, { status: 404 })
+  pathname = pathname.slice(pathPrefix.length)
   const target = resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname))
   const directory = resolve(root)
   if (!target.startsWith(directory + sep)) return new Response(null, { status: 403 })

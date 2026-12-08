@@ -869,8 +869,13 @@ async function main(): Promise<void> {
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url)
     // Shell-owned documents live in the application bundle and never pass through the Host.
-    if (url.hostname === 'shell') return serveWebDocument(request, join(app.getAppPath(),
-      url.pathname === '/design-platform.css' ? 'lib/welcome' : 'renderer'))
+    if (url.hostname === 'shell') {
+      if (url.pathname.startsWith('/lib/welcome/')) {
+        return serveWebDocument(request, join(app.getAppPath(), 'lib/welcome'), '/lib/welcome')
+      }
+      return serveWebDocument(request, join(app.getAppPath(),
+        url.pathname === '/design-platform.css' ? 'lib/welcome' : 'renderer'))
+    }
     if (url.hostname === 'app') {
       if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname.startsWith('/assets/')
         || ['/favicon.svg', '/manifest.webmanifest'].includes(url.pathname)) {

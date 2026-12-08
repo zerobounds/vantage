@@ -2,7 +2,9 @@
 description: "Desktop 在原生应用中运行 Harness 工作区。本参考文档说明应用行为、开发与集成；打包、Windows 签名和发布指南分别维护构建与发布操作。"
 ---
 
-# DeepSeek Harness 桌面端
+# Zerobounds Harness 桌面端
+
+> Zerobounds Harness 分支：本分支支持 Linux 构建和 Zerobounds 登录，并关闭更新与分析功能；Linux 构建选项见[根 README](../../README.zh.md#desktop-app-linux)。本文其余部分保留上游 DeepSeek Harness 参考；其中提到的 DeepSeek 账户、Platform 页面、产品分析、强制更新策略和 DeepSeek 下载源在本分支中均已关闭。
 
 [English](README.md) | 中文
 
@@ -155,7 +157,7 @@ Electron 拥有 `$DSH_HOME/profiles/desktop`。其 `dependencies` 包含 pnpm �
 
 只有主应用窗口启用 `<webview>`。guest 挂载必须匹配主进程签发的租约和分区；guest 保持 sandbox、context isolation 和 Web security，不启用 Node integration 或 guest preload。Browser IPC 监听只为应用文档创建。[Sidebar Browser](../../packages/client/ui-sidebar-browser/README.zh.md) 说明存储分组和 guest 限制；Host 鉴权仍独立于 URL 过滤而必需。
 
-`dsh-app://shell/` 无需联系 Host 即可提供打包的更新文档、脚本和样式。静态请求保留 GET/HEAD、路径范围和 MIME 处理；每个更新文档继续使用隔离 preload 和所属窗口的 IPC 校验。
+`dsh-app://shell/` 无需联系 Host 即可提供打包的欢迎和更新文档。欢迎页面的脚本、样式和字体从专属资源目录挂载到 `/lib/welcome/`。静态请求保留 GET/HEAD、路径范围和 MIME 处理；每个文档继续使用隔离 preload 和所属窗口的 IPC 校验。欢迎窗口通过此协议加载，文件协议的额外权限保持禁用。
 
 产品 UI 保留 Web 操作，包括通过共享认证 HTTP 路由执行的“打开方式…”。Desktop 使用 Web 的自动目录选择机制，并以共享 Web 模板的 bundle 列表初始化新 profile。
 

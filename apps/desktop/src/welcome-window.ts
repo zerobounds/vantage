@@ -1,9 +1,8 @@
 import type { SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 /** Native welcome window and its presentation-only renderer. */
 
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, ipcMain, nativeTheme, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, ipcMain, nativeTheme, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent } from 'electron'
 import type { DesktopLocale } from './locale.ts'
 import { WELCOME_IPC, type WelcomeOperations } from './welcome-api.ts'
 
@@ -124,7 +123,7 @@ export async function openWelcomeWindow(locale: DesktopLocale, operations: Welco
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => { event.preventDefault() })
   try {
-    await window.loadFile(join(app.getAppPath(), 'renderer', 'welcome.html'))
+    await window.loadURL('dsh-app://shell/welcome.html')
   } catch (error) {
     disposeHandlers()
     if (!window.isDestroyed()) window.destroy()

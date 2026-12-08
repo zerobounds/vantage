@@ -44,6 +44,27 @@ it('serves the Web entry and assets without starting or contacting a Host', asyn
   expect((await serveWebDocument(new Request('dsh-app://app/missing.js'), root)).status).toBe(404)
 })
 
+it('serves mounted welcome assets while keeping paths inside their asset directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-welcome-assets-'))
+  roots.push(root)
+  await writeFile(join(root, 'welcome.js'), 'globalThis.welcomeLoaded = true')
+  await writeFile(join(root, 'font.woff2'), new Uint8Array([1, 2, 3]))
+  const prefix = '/lib/welcome'
+  const script = await serveWebDocument(new Request('dsh-app://shell/lib/welcome/welcome.js'), root, prefix)
+  expect(script.status).toBe(200)
+  expect(script.headers.get('content-type')).toContain('text/javascript')
+  expect(await script.text()).toContain('welcomeLoaded')
+  const font = await serveWebDocument(new Request('dsh-app://shell/lib/welcome/font.woff2'), root, prefix)
+  expect(font.headers.get('content-type')).toBe('font/woff2')
+  expect(new Uint8Array(await font.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  const head = await serveWebDocument(new Request('dsh-app://shell/lib/welcome/welcome.js', { method: 'HEAD' }), root, prefix)
+  expect(head.status).toBe(200)
+  expect(await head.text()).toBe('')
+  expect((await serveWebDocument(new Request('dsh-app://shell/lib/welcome/%2e%2e%2fmain.js'), root, prefix)).status).toBe(403)
+  expect((await serveWebDocument(new Request('dsh-app://shell/lib/welcome-other/welcome.js'), root, prefix)).status).toBe(404)
+  expect((await serveWebDocument(new Request('dsh-app://shell/lib/welcome/missing.js'), root, prefix)).status).toBe(404)
+})
+
 it('forwards upload bytes and cancellation with Host credentials while keeping the response streaming', async () => {
   const body = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('stream')); controller.close() } })
   const fetch = vi.fn().mockResolvedValue(new Response(body, { headers: { 'content-encoding': 'gzip', 'set-cookie': 'private' } }))
