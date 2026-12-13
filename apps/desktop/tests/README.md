@@ -73,6 +73,8 @@ The local command builds Desktop and executes Electron 44 with the actual HTTP u
 
 Packaging supervision fixtures control their Git metadata and use real file hashes with inert child processes. Git-head and worktree changes still refuse packaging; concurrent tests cannot change the fixture’s recorded Git inputs.
 
+Before uploading the unsigned Windows installer, [GitHub Actions](../../../.github/workflows/vantage-release-build.yml) runs the [first-launch check](packaged-startup.ps1) against `win-unpacked`. Electron must read the Welcome HTML, preload, and renderer script from `app.asar`. With a fresh profile and no API key, the app must then record `workspace-ready` after Welcome navigation. This checks startup, not installation or visual rendering.
+
 | Layer | Observed result |
 |---|---|
 | Ordinary updater | Same/older-version rejection, user-authorized full download, SHA-512 rejection, interrupted transfer, stalled-feed/download deadlines, explicit retry, coalesced requests, same-address feed replacement, readiness, and separate install handoff pass |

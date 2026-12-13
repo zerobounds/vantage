@@ -16,6 +16,12 @@ pnpm zb headless "summarize this repository"
 
 `node apps/cli/lib/bin.js` is the same CLI without pnpm; link it as `zb` if you like (`ln -s "$PWD/apps/cli/lib/bin.js" ~/.local/bin/zb`).
 
+## Sending images
+
+In Web or Desktop, choose a model marked **Vision**, then paste a screenshot, drop images into the composer, or pick files with **+**. Send up to 10 PNG, JPEG, GIF or WebP images per message, with or without text. Animated images use the first frame. If you choose a text-only model, the composer keeps your draft so you can switch models.
+
+The harness stores normalized images locally and sends them to Zerobounds with your prompt and follow-up questions. Zerobounds saves images with the request. The [API](https://chat.zerobounds.org/docs#chat) allows 10 images and 4 MiB of JSON per request, including history. The harness compresses large images and replaces older images with text when necessary. Reattach an older image if you need the model to inspect it again.
+
 ## Installing and updating
 
 ```sh

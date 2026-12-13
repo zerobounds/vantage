@@ -56,8 +56,8 @@ const LOGIN_INTERVAL = Number(process.env.ZB_MOCK_LOGIN_INTERVAL ?? '5')
 const LOGIN_TTL = Number(process.env.ZB_MOCK_LOGIN_TTL ?? '600')
 
 const MODELS = [
-  { id: 'calamari-soft-cupcake', object: 'model', created: 1795560000, owned_by: 'zerobounds', default: true, usage_weight: 1, context_window: 262144, max_output_tokens: 131072, backends: ['tinker', 'gpu'] },
-  { id: 'calamari-quiet-acorn', object: 'model', created: 1795473600, owned_by: 'zerobounds', default: false, usage_weight: 0.5, context_window: 262144, max_output_tokens: 131072, backends: ['tinker'] },
+  { id: 'calamari-soft-cupcake', object: 'model', created: 1795560000, owned_by: 'zerobounds', default: true, supports_vision: true, usage_weight: 1, context_window: 262144, max_output_tokens: 131072, backends: ['tinker', 'gpu'] },
+  { id: 'calamari-quiet-acorn', object: 'model', created: 1795473600, owned_by: 'zerobounds', default: false, supports_vision: false, usage_weight: 0.5, context_window: 262144, max_output_tokens: 131072, backends: ['tinker'] },
 ]
 const SESSION_LIMIT = 1_000_000
 const WEEKLY_LIMIT = 5_000_000
@@ -258,6 +258,22 @@ async function chat(req, res) {
   }
   const model = body.model === undefined || body.model === 'latest' || body.model === 'calamari' ? MODELS[0] : MODELS.find(m => m.id === body.model)
   if (!model) return error(res, 400, `There's no model called "${body.model}". GET /api/v1/models lists the ones you can use.`, { code: 'model_not_found', param: 'model' })
+  let images = 0
+  for (const message of body.messages) {
+    if (!Array.isArray(message.content)) continue
+    for (const part of message.content) {
+      if (part.type !== 'image_url') continue
+      if (!model.supports_vision || message.role !== 'user') {
+        return error(res, 400, 'This model or message role cannot accept images.', { code: 'unsupported_content' })
+      }
+      if (++images > 10 || !/^data:image\/(png|jpeg|gif|webp);base64,[\w+/]+=*$/u.test(part.image_url?.url)) {
+        return error(res, 400, 'Invalid image input.', { code: 'invalid_messages' })
+      }
+    }
+  }
+  if (images > 0 && Buffer.byteLength(JSON.stringify(body)) > 4 * 1024 * 1024) {
+    return error(res, 413, 'The JSON body exceeds 4 MiB.')
+  }
   if (body.backend !== undefined && body.backend !== 'auto') {
     if (!state.staff) return error(res, 403, 'Only staff can choose the backend.', { code: 'backend_not_allowed', param: 'backend' })
     if (body.backend === 'gpu' && !model.backends.includes('gpu')) return error(res, 409, "This model isn't on our GPUs.", { code: 'backend_unavailable', param: 'backend' })

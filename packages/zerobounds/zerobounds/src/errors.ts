@@ -89,7 +89,7 @@ export function llmErrorOf(error: unknown): LlmError {
     case 'model_disabled': return make('The model of this Zerobounds session is no longer available. Pick another model or start a new session.', 'MODEL_UNSUPPORTED')
     case 'conversation_ended':
       return make('The model ended this conversation (Zerobounds safety policy). Start a new session to work on something else.', 'CONTENT_REFUSED')
-    case 'unsupported_content': return make("Zerobounds models don't accept images. Remove the image and try again.", 'UNSUPPORTED_CONTENT')
+    case 'unsupported_content': return make('This model does not accept images. Choose a Vision model or remove the images.', 'UNSUPPORTED_CONTENT')
     case 'invalid_max_tokens': return make(server || 'max_tokens must be a whole number from 1 to 131,072.', 'INVALID_REQUEST')
     case 'model_error': return make("The Zerobounds model service couldn't reply. Retrying.", 'SERVER')
     case 'no_models':
@@ -99,7 +99,7 @@ export function llmErrorOf(error: unknown): LlmError {
   if (status === 401 || status === 403) return make(`${server || 'Zerobounds refused the request.'} ${LOGIN_HINT}`, 'AUTH')
   if (status === 429) return make(server || 'Zerobounds rate limit reached.', 'RATE_LIMIT')
   if ((status === 400 || status === 413) && isContextWindowExceededError(server)) return make(server, 'CONTEXT_WINDOW_EXCEEDED')
-  if (status === 413) return make('The request is larger than Zerobounds accepts (4 MB). Compact the conversation and retry.', 'CONTEXT_WINDOW_EXCEEDED')
+  if (status === 413) return make('The request exceeds the Zerobounds 4 MiB limit. Compact the conversation and retry.', 'CONTEXT_WINDOW_EXCEEDED')
   if (status >= 500) return make(server || `Zerobounds server error (HTTP ${status}).`, 'SERVER')
   if (status >= 400 && status < 500) return make(server || `Zerobounds refused the request (HTTP ${status}).`, 'INVALID_REQUEST')
   return make(server || `Zerobounds request failed (HTTP ${status}).`, `HTTP_${status}`)

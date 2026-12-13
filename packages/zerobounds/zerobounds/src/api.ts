@@ -161,30 +161,30 @@ export function assertKeyOrigin(boundOrigin: string | undefined, baseURL: string
  * Send one authenticated request.
  * @param connection - endpoint and key resolver.
  * @param path - endpoint path starting with `/`.
- * @param init - fetch options; JSON bodies are passed as `json`.
+ * @param init - fetch options with an optional serialized JSON body.
  * @returns the OK response; non-OK responses throw {@link ZeroboundsApiError}.
  */
 export async function zbFetch(
   connection: ZeroboundsConnection,
   path: string,
-  init: { method?: string; json?: unknown; headers?: Record<string, string>; signal?: AbortSignal; accept?: string } = {},
+  init: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal; accept?: string } = {},
 ): Promise<Response> {
   const key = await connection.apiKey()
   if (key === undefined) throw new ZeroboundsNoKeyError()
   let response: Response
   try {
     response = await fetch(`${connection.baseURL}${path}`, {
-      method: init.method ?? (init.json === undefined ? 'GET' : 'POST'),
+      method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
       redirect: 'error',
       ...init.signal === undefined ? {} : { signal: init.signal },
       headers: {
         ...attributionHeaders(),
         'authorization': `Bearer ${key}`,
         'accept': init.accept ?? 'application/json',
-        ...init.json === undefined ? {} : { 'content-type': 'application/json' },
+        ...init.body === undefined ? {} : { 'content-type': 'application/json' },
         ...init.headers,
       },
-      ...init.json === undefined ? {} : { body: JSON.stringify(init.json) },
+      ...init.body === undefined ? {} : { body: init.body },
     })
   } catch (cause) {
     if (init.signal?.aborted === true) throw cause
@@ -206,7 +206,8 @@ export async function zbJson<T>(
   path: string,
   init: { method?: string; json?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {},
 ): Promise<T> {
-  const response = await zbFetch(connection, path, init)
+  const { json, ...request } = init
+  const response = await zbFetch(connection, path, json === undefined ? request : { ...request, body: JSON.stringify(json) })
   return await response.json() as T
 }
 
@@ -261,6 +262,7 @@ export interface WireResetResult {
 export interface WireModel {
   readonly id: string
   readonly default?: boolean
+  readonly supports_vision?: boolean
   readonly usage_weight?: number
   readonly context_window?: number
   readonly max_output_tokens?: number

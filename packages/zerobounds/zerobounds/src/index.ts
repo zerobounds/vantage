@@ -232,6 +232,7 @@ export class ZeroboundsService extends TypertRemoteService {
     }, (rootId, meter, signal) => this.askToContinue(rootId, meter, signal))
     this.adapter = new ZeroboundsAdapter({
       connection: () => this.connection(),
+      resolveAttachments: () => ctx.get('attachments'),
       providerName: 'Zerobounds',
       defaultEffort: config.reasoningEffort,
       replayReasoning: config.replayReasoning,

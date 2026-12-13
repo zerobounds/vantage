@@ -35,6 +35,11 @@
   config:
     backend: !!js ctx.webStartup.backend ?? 'auto'
 
+# A single prompt must fit the Zerobounds image count even in a new chat.
+- id: attachment-local
+  config:
+    maxImagesPerMessage: 10
+
 # ── web-only host rows, the transport layer, and the browser roster ─────────
 
 # `dsh.client` rows are the browser roster the modules node half scans into

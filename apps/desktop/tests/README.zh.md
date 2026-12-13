@@ -73,6 +73,8 @@ Host、客户端与 Desktop 产物构建完成后，在 Windows 仓库根目录�
 
 打包监督 fixture 控制自己的 Git 元数据，并使用真实文件哈希和无签名行为的子进程。Git 提交或工作区变化仍会拒绝打包；并发测试不会改变该 fixture 记录的 Git 输入。
 
+上传未签名的 Windows 安装程序前，[GitHub Actions](../../../.github/workflows/vantage-release-build.yml) 对 `win-unpacked` 运行[首次启动检查](packaged-startup.ps1)。Electron 必须能从 `app.asar` 读取欢迎页的 HTML、预加载脚本和渲染脚本。应用随后使用全新的 profile，在没有 API 密钥的情况下启动，必须在欢迎页导航完成后记录 `workspace-ready`。这项检查验证启动过程，不验证安装或页面显示效果。
+
 | 层次 | 观测结果 |
 |---|---|
 | 常规 updater | 同版本／旧版本拒绝、用户授权完整下载、SHA-512 拒绝、传输中断、清单／下载停滞截止时间、显式重试、请求合并、同地址清单替换、就绪状态和独立安装交接通过 |

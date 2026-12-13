@@ -60,6 +60,12 @@ jobs:
           Set-Content -LiteralPath apps/desktop/.env.windows -Value 'DSH_DESKTOP_APP_ID=org.zerobounds.harness' -Encoding utf8
           pnpm run package:desktop:win:x64:unsigned
 
+      - name: Check Windows first launch
+        if: matrix.target == 'win-x64'
+        timeout-minutes: 3
+        run: |
+          ./apps/desktop/tests/packaged-startup.ps1 -Executable 'apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/win-unpacked/Zerobounds Harness.exe'
+
       - name: Build Linux AppImage
         if: matrix.target == 'linux-x64'
         run: pnpm run package:desktop:linux:x64

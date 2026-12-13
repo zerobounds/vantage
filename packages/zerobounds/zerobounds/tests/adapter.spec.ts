@@ -1,9 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, ReasoningEffortId, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createToolResultMessage, LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, ReasoningEffortId, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 
 const sid = (id: string) => brandString<NonNullable<GenerateOptions['sessionId']>>(id)
 import { ZeroboundsAdapter } from '../src/adapter.ts'
@@ -68,16 +73,111 @@ const requests = async () => (await mockLog()).requests
 const mockState = (body: Record<string, unknown>) => fetch(`${root.replace('/api/v1', '')}/__mock/state`, { method: 'POST', body: JSON.stringify(body) })
 const finishOf = (chunks: StreamChunk[]) => chunks.at(-1) as Extract<StreamChunk, { type: 'finish' }>
 
+const snapshots = join(import.meta.dirname, '../../../../snapshots')
+
+async function imageSetup() {
+  const dshHome = await mkdtemp(join(tmpdir(), 'zb-vision-'))
+  onTestFinished(() => rm(dshHome, { recursive: true, force: true }))
+  const store = new LocalAttachmentStore(new Context(), { dshHome })
+  const data = await readFile(join(snapshots, 'session/read-image/workspace/red.png'))
+  const attachment = await store.saveImage({ data, mediaType: 'image/png' })
+  const { adapter } = setup(KEY, { resolveAttachments: () => store })
+  return {
+    adapter, image: { type: 'image', attachment } as const,
+    wireImage: { type: 'image_url', image_url: { url: `data:image/png;base64,${data.toString('base64')}` } },
+  }
+}
+
 describe('zerobounds adapter against the mock API', () => {
   it('lists the latest alias first, then the models from GET /models', async () => {
     const { adapter } = setup()
     const models = await adapter.listModels('zerobounds')
     expect(models.map(m => m.id)).toEqual(['latest', 'calamari-soft-cupcake', 'calamari-quiet-acorn'])
     expect(models[0]!.name).toBe('Latest (calamari-soft-cupcake)')
+    expect(models.map(m => m.inputModalities)).toEqual([['text', 'image'], ['text', 'image'], ['text']])
+    expect((await adapter.resolveModel('zerobounds', 'calamari-quiet-acorn')).inputModalities).toEqual(['text'])
     const resolved = await adapter.resolveModel('zerobounds', 'latest')
+    expect(resolved.inputModalities).toEqual(['text', 'image'])
     expect(resolved.context?.contextWindow).toBe(262144)
     expect(resolved.reasoning?.efforts.map(e => e.id)).toEqual(['off', 'low', 'high', 'max'])
     expect(resolved.reasoning?.defaultEffort).toBe('low')
+  })
+
+  it('replays the recorded SDK image prompt in order, including repeats, on a follow-up', async () => {
+    const { adapter, wireImage } = await imageSetup()
+    const events = parseSessionLog(await readFile(join(snapshots, 'sdk/inline-image-prompt/session.v4.jsonl'), 'utf8'))
+    const prompt = events.find(event => event.type === 'user/message')
+    const reply = events.find(event => event.type === 'assistant/message')
+    if (!prompt || !reply) throw new Error('Expected an image turn in the recorded Session')
+    const route = { provider: 'zerobounds', model: 'latest' }
+    const call = await adapter.prepareCall(route.provider, route.model)
+    await collect(call.stream({ ...route, messages: [prompt.data, reply.data.message, user('Which color?')] }))
+    const sent = (await requests()).find(r => r.path.endsWith('/chat/completions'))!
+    expect(sent.body.messages).toEqual([
+      { role: 'user', content: [
+        { type: 'text', text: 'Inspect these images, then reply with exactly ' },
+        ...Array(6).fill(wireImage),
+        { type: 'text', text: 'the single word DONE.' },
+      ] },
+      { role: 'assistant', content: 'DONE' },
+      { role: 'user', content: 'Which color?' },
+    ])
+  })
+
+  it('keeps tool results paired before sending their images in user content', async () => {
+    const { adapter, image, wireImage } = await imageSetup()
+    const route = { provider: 'zerobounds', model: 'calamari-soft-cupcake' }
+    const first = brandString<ToolCallId>('first')
+    const second = brandString<ToolCallId>('second')
+    await collect(adapter.stream({ ...route, messages: [
+      user('Compare'),
+      createAssistantMessage({ source: route, content: [first, second].map(id => ({ type: 'tool-call', id, name: 'read', arguments: '{}' })) }),
+      createToolResultMessage({ callId: first, isError: false, content: [image] }),
+      createToolResultMessage({ callId: second, isError: false, content: [{ type: 'text', text: 'caption' }] }),
+    ] }))
+    const sent = (await requests()).find(r => r.path.endsWith('/chat/completions'))!
+    expect((sent.body.messages as unknown[]).slice(2)).toEqual([
+      { role: 'tool', tool_call_id: 'first', content: '(images follow)' },
+      { role: 'tool', tool_call_id: 'second', content: 'caption' },
+      { role: 'user', content: [{ type: 'text', text: expect.stringContaining('first') }, wireImage] },
+    ])
+  })
+
+  it('counts occurrences across messages, excluding logged offloads, before posting', async () => {
+    const { adapter, image, wireImage } = await imageSetup()
+    const route = { provider: 'zerobounds', model: 'latest' }
+    const ten = { role: 'user', content: Array.from({ length: 10 }, () => image) } as const
+    const over = await failure(adapter.stream({ ...route, messages: [{ role: 'user', content: [image] }, ten] }))
+    expect(over.failure).toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 1 })
+    await collect(adapter.stream({ ...route, messages: [{ role: 'user', content: [{ ...image, offloaded: true }] }, ten] }))
+    const sent = (await requests()).filter(r => r.path.endsWith('/chat/completions'))
+    expect(sent.map(r => r.body.messages)).toEqual([[
+      { role: 'user', content: expect.stringContaining('image omitted') },
+      { role: 'user', content: Array(10).fill(wireImage) },
+    ]])
+  })
+
+  it('includes UTF-8 text and the entire JSON envelope in the 4 MiB budget', async () => {
+    const { adapter, image } = await imageSetup()
+    const route = { provider: 'zerobounds', model: 'latest' }
+    const prompt = { role: 'user', content: [image, image] } as const
+    const request = { ...route, messages: [user('é'), prompt] }
+    await collect(adapter.stream(request))
+    const sent = (await requests()).find(r => r.path.endsWith('/chat/completions'))!
+    const free = 4 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(sent.body))
+    const over = user('é'.repeat(1 + Math.floor(free / 2)) + 'xx')
+    const error = await failure(adapter.stream({ ...route, messages: [over, prompt] }))
+    expect(error.failure).toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 1 })
+  })
+
+  it('does not post image data to text-only models or continue with an unreadable attachment', async () => {
+    const { adapter, image } = await imageSetup()
+    const request: GenerateOptions = { provider: 'zerobounds', model: 'calamari-quiet-acorn', messages: [{ role: 'user', content: [image] }] }
+    expect((await failure(adapter.stream(request))).code).toBe('UNSUPPORTED_CONTENT')
+    const missing = { ...image, attachment: { ...image.attachment, attachmentId: brandString<typeof image.attachment.attachmentId>(`sha256:${'0'.repeat(64)}`) } }
+    const error = await failure(adapter.stream({ ...request, model: 'latest', messages: [{ role: 'user', content: [missing] }] }))
+    expect(error.code).toBe('INVALID_REQUEST')
+    expect((await requests()).filter(r => r.path.endsWith('/chat/completions'))).toEqual([])
   })
 
   it('streams reasoning and text, then usage before finish, and records usage headers', async () => {

@@ -5,16 +5,18 @@
  * @module @deepseek-ai/dsh-zerobounds/adapter
  */
 
+import type { AttachmentId, AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { contentHasImage, LlmAdapter, LlmError, requiredImageOffload } from '@deepseek-ai/dsh-llm'
+import { uniqueRequestImageRefs } from '@deepseek-ai/dsh-llm/message'
 import type {
-  GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
+  GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, PreparedAdapterCall, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { zbFetch, zbJson, ZeroboundsApiError } from './api.ts'
 import type { WireModel, ZeroboundsConnection } from './api.ts'
 import type { SessionBudgets } from './budget.ts'
 import { llmErrorOf } from './errors.ts'
-import { serialize } from './serialize.ts'
+import { MAX_IMAGES, MAX_REQUEST_BYTES, serialize } from './serialize.ts'
 import type { SessionLinks } from './sessions.ts'
 import { drainBody, sseData, translate } from './stream.ts'
 import type { StreamOutcome } from './stream.ts'
@@ -25,6 +27,19 @@ import type { UsageState } from './usage.ts'
 export const LATEST_MODEL = 'latest'
 
 const FALLBACK_CONTEXT = 262_144
+
+// Use a fixed share per occurrence so adding a turn does not change earlier image versions.
+const MAX_IMAGE_BYTES = Math.floor(MAX_REQUEST_BYTES / MAX_IMAGES / 4) * 3
+
+const visionBadge = {
+  tone: 'info',
+  text: { en: 'Vision', zh: '识图', ja: '画像認識', de: 'Bilder', es: 'Visión', fr: 'Vision', pt: 'Visão', ru: 'Зрение' },
+} as const
+
+function modelInputs(model: WireModel | undefined) {
+  if (model?.supports_vision === true) return { inputModalities: ['text', 'image'] as const, badge: visionBadge }
+  return { inputModalities: ['text'] as const }
+}
 
 /** How long a finished reply's body may stay open before it is cancelled. */
 const DRAIN_GRACE_MS = 2000
@@ -75,6 +90,8 @@ export function servedByOfReplay(replayState: unknown): string | undefined {
 /** Everything the adapter reads per request. */
 export interface AdapterDependencies {
   readonly connection: () => ZeroboundsConnection
+  /** Current durable store, resolved only for retained images. */
+  readonly resolveAttachments?: () => AttachmentStore | undefined
   readonly providerName: string
   readonly defaultEffort: string
   readonly replayReasoning: boolean
@@ -163,12 +180,12 @@ export class ZeroboundsAdapter extends LlmAdapter {
       provider, id: LATEST_MODEL,
       name: defaultModel === undefined ? 'Latest' : `Latest (${defaultModel.id})`,
       description: 'Always the current default Zerobounds model',
-      inputModalities: ['text'],
+      ...modelInputs(defaultModel),
     }
     const rest = (models ?? []).map((model): LlmModelInfo => ({
       provider, id: model.id, name: model.id,
       ...model.usage_weight === undefined || model.usage_weight === 1 ? {} : { description: `Counts ${model.usage_weight}× toward your limits` },
-      inputModalities: ['text'],
+      ...modelInputs(model),
     }))
     return [latest, ...rest]
   }
@@ -185,22 +202,61 @@ export class ZeroboundsAdapter extends LlmAdapter {
     return {
       provider, id: model,
       name: model === LATEST_MODEL ? `Latest${entry === undefined ? '' : ` (${entry.id})`}` : model,
-      inputModalities: ['text'],
+      inputModalities: modelInputs(entry).inputModalities,
       context: { contextWindow: entry?.context_window ?? FALLBACK_CONTEXT },
       reasoning: { efforts, defaultEffort: brandString<ReasoningEffortId>(this.deps.defaultEffort) },
       systemPromptUpdate: 'in-history',
     }
   }
 
+  override imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef) {
+    return { width: image.width, height: image.height, maxImageBytes: MAX_IMAGE_BYTES, imageTargetBytes: MAX_IMAGE_BYTES }
+  }
+
+  override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
+    const resolved = await this.resolveModel(provider, model, signal)
+    return { model: resolved, stream: options => this.generate(options, resolved) }
+  }
+
   stream(options: GenerateOptions<string>): AsyncIterable<StreamChunk> {
     return this.generate(options)
   }
 
-  private async * generate(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
+  private async imageUrls(options: GenerateOptions<string>, prepared?: LlmResolvedModelInfo) {
+    const refs = uniqueRequestImageRefs(options.messages)
+    const urls = new Map<AttachmentId, string>()
+    if (refs.length === 0) return urls
+    const model = prepared ?? await this.resolveModel(options.provider, options.model, options.signal)
+    if (!model.inputModalities?.includes('image')) {
+      throw new LlmError('Choose a Vision model to send images to Zerobounds.', 'UNSUPPORTED_CONTENT')
+    }
+    const attachments = this.deps.resolveAttachments?.()
+    if (attachments === undefined) {
+      throw new LlmError('Zerobounds image input requires the attachment service.', 'UNSUPPORTED_CONTENT')
+    }
+    const offloadImages = requiredImageOffload(options.messages, { representation: 'raw', maxImages: MAX_IMAGES },
+      block => block.attachment.bytes)
+    if (offloadImages > 0) {
+      throw new LlmError(`Zerobounds accepts at most ${MAX_IMAGES} images per request.`, 'IMAGE_OFFLOAD_REQUIRED', { offloadImages })
+    }
+    for (const ref of refs) {
+      const target = this.imageRequestTarget(options.provider, options.model, ref)
+      try {
+        const version = await attachments.readImageRequest(ref, target, options.signal)
+        const { data } = version
+        const base64 = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64')
+        urls.set(ref.attachmentId, `data:${version.mediaType};base64,${base64}`)
+      } catch (cause) {
+        throw new LlmError('Could not read an attached image. Reattach the image and retry.', 'INVALID_REQUEST', { cause })
+      }
+    }
+    return urls
+  }
+
+  private async * generate(options: GenerateOptions<string>, prepared?: LlmResolvedModelInfo): AsyncGenerator<StreamChunk> {
     const connection = this.deps.connection()
     const harnessSession = options.sessionId === undefined ? undefined : String(options.sessionId)
     const root = harnessSession === undefined ? undefined : this.deps.rootSession?.(harnessSession) ?? harnessSession
-    const body = serialize(options, this.deps.defaultEffort, this.deps.replayReasoning, this.deps.backend?.(root) ?? 'auto')
     const idle = new AbortController()
     const signal = options.signal === undefined ? idle.signal : AbortSignal.any([idle.signal, options.signal])
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -214,6 +270,10 @@ export class ZeroboundsAdapter extends LlmAdapter {
     try {
       // Waiting for the session's allowance or a free slot is not an idle stream.
       if (root !== undefined && this.deps.budget !== undefined) release = await this.deps.budget.admit(root, options.signal)
+      const images = options.messages.some(message => contentHasImage(message.content))
+        ? await this.imageUrls(options, prepared)
+        : undefined
+      const body = serialize(options, this.deps.defaultEffort, this.deps.replayReasoning, this.deps.backend?.(root) ?? 'auto', images)
       pulse()
       let relinked = false
       let busy = 0
@@ -223,7 +283,7 @@ export class ZeroboundsAdapter extends LlmAdapter {
           : undefined
         try {
           response = await zbFetch(connection, '/chat/completions', {
-            json: body, signal, accept: 'text/event-stream',
+            body, signal, accept: 'text/event-stream',
             ...serverSession === undefined ? {} : { headers: { session: serverSession } },
           })
         } catch (error) {

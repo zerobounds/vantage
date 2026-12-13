@@ -19,6 +19,7 @@
     { "path": "../../credentials/credentials-local" },
     { "path": "../../interaction/commands" },
     { "path": "../../core/agent" },
+    { "path": "../../attachment/attachment" },
     { "path": "../../core/tools" },
     { "path": "../../core/session" },
     { "path": "../../session/session-projection" },

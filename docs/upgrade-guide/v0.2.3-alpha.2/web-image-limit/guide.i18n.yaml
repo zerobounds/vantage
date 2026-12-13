@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.2/web-image-limit/guide.md
+/:
+  en: 616a33ce8916f1f4
+  zh: 4b02b0d6f5e96f4d
+/web-and-desktop-limit-each-message-to-10-images-by-default:
+  en: 72d7ad6bd4069ae4
+  zh: 5165170ac8425500
+/web-and-desktop-limit-each-message-to-10-images-by-default/change:
+  en: 540b2e358a3e21a2
+  zh: 96ff7f951935d2f7
+/web-and-desktop-limit-each-message-to-10-images-by-default/migration:
+  en: 145d965ad2c71eef
+  zh: c798361e3ea896fb
