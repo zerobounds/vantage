@@ -180,13 +180,11 @@ export interface ZeroboundsSessionMeter {
   readonly running: number
   /** Calls waiting for a free slot. */
   readonly queued: number
-  /** Whether calls are held until the person answers the limit question. */
-  readonly paused: boolean
-  /** The current allowance; null means no limit. */
+  /** Configured per-chat caps; null means no limit. */
   readonly limits: { readonly promptTokens: number | null; readonly requests: number | null; readonly concurrent: number | null }
   /** The counts in one line, e.g. `1.2M tokens in 34 requests`. */
   readonly line: string
-  /** Where the chat pauses, e.g. `20M tokens or 1,500 requests`; null without a limit. */
+  /** Display text for configured request or prompt token caps, or null when neither is set. */
   readonly limitText: string | null
 }
 

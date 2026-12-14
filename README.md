@@ -76,6 +76,7 @@ Product names, the command and the releases repository are in `scripts/release/p
 ## Usage and limits
 
 - The Web UI shows `zb · 5h 41% (4h 38m) · week 37% (3d 2h) · key 26%` under the composer; it turns amber at 80% and red at 95%, with a notice when you cross each.
+- The chat meter counts requests and tokens across the chat and its sub-agents without interrupting the conversation. [Per-chat usage caps](packages/zerobounds/README.md) are optional and separate from account and API key limits.
 - `/usage` in a session prints the full report; `/usage-reset` lists banked resets and `/usage-reset confirm` spends one.
 - `zb headless` prints per-turn tokens and the status line on stderr after each turn.
 - `zb usage` prints the report without starting a session.

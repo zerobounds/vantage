@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { LlmError } from '@deepseek-ai/dsh-llm'
 import { SessionBudgets } from '../src/budget.ts'
-import type { BudgetDecision } from '../src/budget.ts'
 import { backendSplit, compactTokens, limitLabel, meterLine } from '../src/format.ts'
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('session budgets', () => {
   it('runs at most maxConcurrent calls of one chat at once and starts the rest in order', async () => {
-    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 0, maxConcurrent: 2 }, undefined)
+    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 0, maxConcurrent: 2 })
     const first = await budget.admit('chat', undefined)
     const second = await budget.admit('chat', undefined)
     const started: number[] = []
@@ -34,7 +32,7 @@ describe('session budgets', () => {
   })
 
   it('lets a queued call go when it is cancelled', async () => {
-    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 0, maxConcurrent: 1 }, undefined)
+    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 0, maxConcurrent: 1 })
     const release = await budget.admit('chat', undefined)
     const abort = new AbortController()
     const waiting = budget.admit('chat', abort.signal)
@@ -45,42 +43,26 @@ describe('session budgets', () => {
     expect(budget.meter('chat').running).toBe(0)
   })
 
-  it('asks once for every call waiting at the limit and applies the answer once', async () => {
-    let answer: (decision: BudgetDecision) => void = () => {}
-    let asks = 0
-    const budget = new SessionBudgets({ maxPromptTokens: 1000, maxRequests: 0, maxConcurrent: 0 }, () => {
-      asks += 1
-      return new Promise((resolve) => { answer = resolve })
-    })
-    ;(await budget.admit('chat', undefined))()
-    budget.record('chat', { promptTokens: 1200, completionTokens: 30 })
+  it('rejects queued calls when a running reply reaches the configured prompt token cap', async () => {
+    const budget = new SessionBudgets({ maxPromptTokens: 1000, maxRequests: 0, maxConcurrent: 1 })
+    const release = await budget.admit('chat', undefined)
     const waiting = [budget.admit('chat', undefined), budget.admit('chat', undefined)]
-    await tick()
-    expect(asks).toBe(1)
-    expect(budget.meter('chat').paused).toBe(true)
-    answer('continue')
-    for (const release of await Promise.all(waiting)) release()
-    expect(budget.meter('chat')).toMatchObject({ paused: false, requests: 3, limits: { promptTokens: 2200 } })
+    budget.record('chat', { promptTokens: 1000, completionTokens: 30 })
+    release()
+    for (const call of waiting) await expect(call).rejects.toMatchObject({ code: 'QUOTA' })
+    expect(budget.meter('chat')).toMatchObject({ running: 0, queued: 0, requests: 1, promptTokens: 1000 })
+    await expect(budget.admit('chat', undefined)).rejects.toMatchObject({ code: 'QUOTA' })
   })
 
-  it('stops, or lifts the limit, as the person chooses', async () => {
-    const decisions: BudgetDecision[] = ['stop', 'unlimited']
-    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 1, maxConcurrent: 0 }, async () => decisions.shift()!)
-    ;(await budget.admit('chat', undefined))()
-    await expect(budget.admit('chat', undefined)).rejects.toMatchObject({ code: 'ABORTED' })
-    ;(await budget.admit('chat', undefined))()
-    ;(await budget.admit('chat', undefined))()
-    expect(budget.meter('chat')).toMatchObject({ requests: 3, limits: { requests: null } })
-  })
-
-  it('fails with the limit when nobody can answer', async () => {
-    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 1, maxConcurrent: 0 }, async () => { throw new Error('headless') })
-    ;(await budget.admit('chat', undefined))()
-    const error = await budget.admit('chat', undefined).catch((caught: unknown) => caught)
-    expect(error).toBeInstanceOf(LlmError)
-    expect(error).toMatchObject({ code: 'QUOTA' })
-    expect((error as LlmError).message).toBe('This chat reached its usage limit (1 requests; used 0 tokens in 1 request). '
-      + 'Raise sessionMaxPromptTokens or sessionMaxRequests in the zerobounds settings to keep going.')
+  it('admits only the remaining requests when several calls queue for the last slot', async () => {
+    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 2, maxConcurrent: 1 })
+    const release = await budget.admit('chat', undefined)
+    const second = budget.admit('chat', undefined)
+    const third = budget.admit('chat', undefined)
+    release()
+    ;(await second)()
+    await expect(third).rejects.toMatchObject({ code: 'QUOTA' })
+    expect(budget.meter('chat')).toMatchObject({ running: 0, queued: 0, requests: 2 })
   })
 
   it('words the meter plainly', () => {
@@ -91,7 +73,6 @@ describe('session budgets', () => {
     expect(backendSplit({})).toBe('')
     expect(backendSplit({ 'gpu:dedicated': 3, 'gpu:serverless': 1, 'tinker': 1, 'tinker:fallback': 2 })).toBe('GPU 4, Tinker 3 (2 fallback)')
     expect(meterLine({ requests: 34, promptTokens: 1_190_000, completionTokens: 10_000, servedBy: { 'gpu:dedicated': 34 } })).toBe('1.2M tokens in 34 requests (GPU 34)')
-    expect(limitLabel({ promptTokens: 20_000_000, requests: 1500, concurrent: 6 })).toBe('20M tokens or 1,500 requests')
     expect(limitLabel({ promptTokens: null, requests: null, concurrent: null })).toBeNull()
   })
 })

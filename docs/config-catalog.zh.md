@@ -150,7 +150,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-agent-pacing`
 
-- `source`: [`packages/guard/agent-pacing/src/index.ts:71`](../packages/guard/agent-pacing/src/index.ts)
+- `source`: [`packages/guard/agent-pacing/src/index.ts:72`](../packages/guard/agent-pacing/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5749,7 +5749,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-zerobounds`
 
 - `inject`: `llm`
-- `source`: [`packages/zerobounds/zerobounds/src/index.ts:86`](../packages/zerobounds/zerobounds/src/index.ts)
+- `source`: [`packages/zerobounds/zerobounds/src/index.ts:83`](../packages/zerobounds/zerobounds/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -5784,9 +5784,9 @@ export interface Config {
   announcementsLine: 'off' | 'warnings' | 'all'
   /** Backend new chats ask for (staff only): `auto`, `gpu` or `tinker`. The CLI's `--backend` sets it. */
   backend: ZeroboundsBackend
-  /** Prompt tokens one chat (with its sub-agents) may send before it pauses to ask; 0 for no limit. */
+  /** Stop new calls once the chat and its sub-agents have used this many prompt tokens. 0 disables the cap. */
   sessionMaxPromptTokens: number
-  /** Requests one chat (with its sub-agents) may make before it pauses to ask; 0 for no limit. */
+  /** Maximum requests per chat, including sub-agents. 0 disables the cap. */
   sessionMaxRequests: number
   /** Model calls one chat (with its sub-agents) may run at once; the rest wait. 0 for no limit. */
   sessionMaxConcurrent: number

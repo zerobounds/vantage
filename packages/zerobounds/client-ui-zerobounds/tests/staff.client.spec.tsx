@@ -15,8 +15,8 @@ const VIEW: ZeroboundsSessionView = {
   backend: 'auto',
   meter: {
     sessionId: 's1', requests: 34, promptTokens: 1_190_000, completionTokens: 10_000, servedBy: { 'gpu:dedicated': 30, 'tinker': 4 },
-    running: 2, queued: 1, paused: false, limits: { promptTokens: 20_000_000, requests: 1500, concurrent: 6 },
-    line: '1.2M tokens in 34 requests (GPU 30, Tinker 4)', limitText: '20M tokens or 1,500 requests',
+    running: 2, queued: 1, limits: { promptTokens: null, requests: 1500, concurrent: 6 },
+    line: '1.2M tokens in 34 requests (GPU 30, Tinker 4)', limitText: 'Limit: 1,500 requests',
   },
 }
 const STAFF: ZeroboundsAccount = { name: 'Ada', email: 'ada@example.com', key: { name: 'k', prefix: 'zbt_', expiresAt: null }, staff: true }
@@ -28,18 +28,14 @@ describe('chat meter pill', () => {
     const view = render(<ChatMeterPill useZbChat={hook<ZeroboundsSessionView | null>(VIEW)} read={read} />)
     const pill = view.getByRole('button')
     expect(pill.textContent).toBe('Chat 1.2M tokens')
-    expect(pill.getAttribute('title')).toBe(
-      'This chat: 1.2M tokens in 34 requests (GPU 30, Tinker 4)\nPauses at 20M tokens or 1,500 requests\n2 running, 1 waiting',
-    )
+    const details = pill.getAttribute('title')
+    expect(details).toContain(VIEW.meter.line)
+    expect(details).toContain(VIEW.meter.limitText)
+    expect(details).toContain('2 running, 1 waiting')
     expect(read).toHaveBeenCalledTimes(1)
   })
 
-  it('says when the chat is paused at its limit, and hides before the first request', () => {
-    const pausedView = { ...VIEW, meter: { ...VIEW.meter, paused: true } }
-    const paused = render(<ChatMeterPill useZbChat={hook<ZeroboundsSessionView | null>(pausedView)} read={() => {}} />)
-    expect(paused.getByRole('button').textContent).toBe('Paused at limit')
-    expect(paused.getByRole('button').getAttribute('data-level')).toBe('warn')
-    cleanup()
+  it('hides before the first request and shows only usage for an idle chat without caps', () => {
     const fresh = { ...VIEW, meter: { ...VIEW.meter, requests: 0 } }
     const empty = render(<ChatMeterPill useZbChat={hook<ZeroboundsSessionView | null>(fresh)} read={() => {}} />)
     expect(empty.container.textContent).toBe('')

@@ -77,7 +77,7 @@ git log --since=1.month --name-only --pretty=format: | sort -u
 | `subagent/end` | 从子智能体的收尾消息构建可追踪的报告 |
 | `agent/turn-stopping` | 当主控准备结束一轮却丢掉了某份报告时，推动它继续 |
 
-`src/meter.ts` 保存按智能体的计数。它的额度设计取自 `@deepseek-ai/dsh-zerobounds` 中的按会话花费计量器（`src/budget.ts`）：每个主体一份额度、`over()` 作为唯一判定、`continue` 只按一个配置区块增长额度。那个计量器按顶层 session 统计计费 token 并在达到上限时询问用户，因此无法回答“这个智能体读得够不够”——它没有按智能体或按工具输出的维度，而子智能体与父级共用一行。本计量器补上该维度，并改为询问模型。这里没有引入第二个 token 计数器：上下文窗口维度读取的是智能体循环已在每条 assistant 消息上记录的 `usage`，也正是花费计量器所消费的同一份输入。
+`src/meter.ts` 分别统计每个智能体读取的工具输出量。智能体用尽阅读额度后，完成一次总结即可获得下一份额度。上下文用量取自智能体循环在每条助手消息中记录的 `usage`。[Zerobounds 对话计量器](../../zerobounds/zerobounds/src/budget.ts) 则汇总顶层 Session 及其所有子智能体的请求数和 token 用量。
 
 `src/bash-reads.ts` 识别整条管线都只是对恰好一个文件做朴素读取的命令。`src/scopes.ts` 按有效词而非字符串比较委派领域，因为主控会用“netdev subsystem”和“audit netdev drivers”描述同一个领域。`src/findings.ts` 提取一份报告点名的路径、符号与常量，并在主控的回答提到其中之一时视为已带上；没有点名任何东西的子智能体不会产生报告，因此否定结论永远不会迫使主控继续干活。
 
@@ -261,7 +261,7 @@ whole tree (300 cap)   300 turns  271 reads   47 greps  0 findings
 - **命令中含 `$` 的单文件读取交还 bash** —— `$` 会直接判定命令不适用，以免把 `cat $HOME/x` 当成字面路径，代价是也放过了 `sed -n '40,$p'`。
 - **摄入量估算是字节数除以 `bytesPerToken`**，并非分词器结果；权威数字由上下文窗口维度提供，且仅在提供方上报了 `usage` 和上下文窗口时才有。
 - **压缩不会重置计量器** —— 发生过压缩的运行仍保留其调用次数与摄入量，因此被压缩过的智能体可能被要求总结已不在其上下文中的工作。
-- **没有按树的汇总** —— 计数按智能体统计，因此十个各自都未超阅读预算的子智能体仍可能耗尽共享的上下文窗口；`@deepseek-ai/dsh-zerobounds` 中的按会话花费计量器仍是唯一覆盖整棵树的上限。
+- **没有按树的汇总** —— 即使十个子智能体各自都未超出阅读预算，合计仍可能消耗大量 token。可选的 Zerobounds 对话限额适用于整棵树。
 - **`packages/experimental/forge-session` 中的 `simpleCommands` 与 `src/bash-reads.ts` 有重叠** —— 它已能解析 shell 命令，并把 `head`/`tail`/`cat` 识别为过滤器。把它提升到非 experimental 包并共用的工作暂缓：本守卫还需要识别 `sed` 行范围，且 `guard/*` 包不应依赖 `experimental/*`。
 
 <a id="dev-note"></a>

@@ -348,7 +348,7 @@ describe('zerobounds adapter against the mock API', () => {
     const plain = finishOf(await collect(setup().adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('hi')] })))
     expect(plain.replayState).toBeUndefined()
     await mockState({ staff: true, servedBy: 'tinker:fallback' })
-    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 0, maxConcurrent: 0 }, undefined)
+    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 0, maxConcurrent: 0 })
     const staff = finishOf(await collect(setup(KEY, { budget }).adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('hi')], sessionId: sid('s-staff') })))
     expect(staff.replayState).toEqual({ response: { servedBy: 'tinker:fallback' } })
     const meter = budget.meter('s-staff')
@@ -389,17 +389,13 @@ describe('zerobounds adapter against the mock API', () => {
     expect(error.failure.providerRetryAfterMs).toBeUndefined()
   })
 
-  it('pauses a chat at its allowance and goes on when the person says so', async () => {
-    const asked: string[] = []
-    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 1, maxConcurrent: 0 }, async (rootId, meter) => {
-      asked.push(`${rootId}: ${meter.requests}`)
-      return 'continue'
-    })
+  it('enforces an explicit request cap across parent and child before contacting the API', async () => {
+    const budget = new SessionBudgets({ maxPromptTokens: 0, maxRequests: 1, maxConcurrent: 0 })
     const { adapter } = setup(KEY, { budget, rootSession: id => id.replace(/-child$/u, '') })
     await collect(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('one')], sessionId: sid('chat') }))
-    await collect(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('two')], sessionId: sid('chat-child') }))
-    expect(asked).toEqual(['chat: 1'])
-    expect(budget.meter('chat').requests).toBe(2)
-    expect(budget.meter('chat').limits.requests).toBe(2)
+    const denied = await failure(adapter.stream({ provider: 'zerobounds', model: 'latest', messages: [user('two')], sessionId: sid('chat-child') }))
+    expect(denied.code).toBe('QUOTA')
+    expect(budget.meter('chat')).toMatchObject({ requests: 1, running: 0 })
+    expect((await requests()).filter(request => request.path.endsWith('/chat/completions'))).toHaveLength(1)
   })
 })

@@ -259,13 +259,13 @@ export function meterLine(meter: Pick<ZeroboundsSessionMeter, 'requests' | 'prom
 }
 
 /**
- * The limit a session pauses at, e.g. `20M tokens or 1,500 requests`.
- * @param limits - the session's current allowance.
- * @returns the wording, or null when the session has no limit.
+ * Describe the usage caps shown in the chat meter and `/usage`.
+ * @param limits - the chat's configured limits.
+ * @returns a label, or null when only concurrency can be limited.
  */
 export function limitLabel(limits: ZeroboundsSessionMeter['limits']): string | null {
   const parts: string[] = []
-  if (limits.promptTokens !== null) parts.push(`${compactTokens(limits.promptTokens)} tokens`)
-  if (limits.requests !== null) parts.push(`${grouped(limits.requests)} requests`)
-  return parts.length === 0 ? null : parts.join(' or ')
+  if (limits.promptTokens !== null) parts.push(`${compactTokens(limits.promptTokens)} prompt tokens`)
+  if (limits.requests !== null) parts.push(`${grouped(limits.requests)} request${limits.requests === 1 ? '' : 's'}`)
+  return parts.length === 0 ? null : `Limit: ${parts.join(' or ')}`
 }

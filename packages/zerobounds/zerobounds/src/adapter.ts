@@ -103,7 +103,7 @@ export interface AdapterDependencies {
   readonly links: SessionLinks
   /** Called after each reply so the owner can refresh `GET /usage` lazily. */
   readonly afterReply: () => void
-  /** Per-session meter, allowance and concurrency cap; absent counts nothing. */
+  /** Per-session usage meter and request limits; absent counts nothing. */
   readonly budget?: SessionBudgets
   /** The top-level Session a (sub-agent) Session belongs to; absent treats every Session as top-level. */
   readonly rootSession?: (sessionId: string) => string
@@ -268,7 +268,7 @@ export class ZeroboundsAdapter extends LlmAdapter {
     let response: Response | undefined
     const outcome: StreamOutcome = { conversationEnded: false }
     try {
-      // Waiting for the session's allowance or a free slot is not an idle stream.
+      // Waiting for a free slot is not an idle stream.
       if (root !== undefined && this.deps.budget !== undefined) release = await this.deps.budget.admit(root, options.signal)
       const images = options.messages.some(message => contentHasImage(message.content))
         ? await this.imageUrls(options, prepared)

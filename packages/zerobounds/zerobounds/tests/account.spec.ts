@@ -82,6 +82,18 @@ describe('GET /me', () => {
   })
 })
 
+it('keeps a long chat running by default while metering every request and reply', async () => {
+  const zb = await service()
+  for (let i = 0; i < 1501; i++) {
+    const release = await zb.budgets.admit('chat', undefined)
+    zb.budgets.record('chat', { promptTokens: 20_000, completionTokens: 100 })
+    release()
+  }
+  expect((await zb.session('chat')).meter).toMatchObject({
+    requests: 1501, promptTokens: 30_020_000, completionTokens: 150_100, running: 0, limitText: null,
+  })
+})
+
 describe('ZeroboundsService account and signOut', () => {
   it('reads the account of the stored key, caches it, and never exposes the key', async () => {
     const key = await signedInKey()

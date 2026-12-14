@@ -29,26 +29,23 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { APP_IDENTITY, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-user-questions'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { ZeroboundsAdapter } from './adapter.ts'
 import { SessionBudgets } from './budget.ts'
-import type { BudgetDecision } from './budget.ts'
 import {
   assertKeyOrigin, DEFAULT_BASE_URL, fetchAccount, keyOriginRef, normalizeBaseURL, zbJson, ZeroboundsApiError, ZeroboundsNoKeyError,
 } from './api.ts'
 import type { WireResetResult, WireResets, WireSession, WireUsage, ZeroboundsConnection } from './api.ts'
 import { llmErrorOf } from './errors.ts'
-import { DEFAULT_THRESHOLDS, limitLabel, statusLine, turnLine, usageReport, utcLabel } from './format.ts'
+import { DEFAULT_THRESHOLDS, statusLine, turnLine, usageReport, utcLabel } from './format.ts'
 import { repliesProjection } from './replies.ts'
 import { SessionLinks } from './sessions.ts'
 import { browserLogin, deviceLogin, LoginCancelledError, type LoginIo } from './login.ts'
 import { revokeKey, signOutMessage, type ZeroboundsRevocation } from './revoke.ts'
 import { installToolResultRedaction } from './redact.ts'
 import type {
-  ZeroboundsAccount, ZeroboundsBackend, ZeroboundsModelBackends, ZeroboundsSessionMeter, ZeroboundsSessionView,
+  ZeroboundsAccount, ZeroboundsBackend, ZeroboundsModelBackends, ZeroboundsSessionView,
   ZeroboundsSaveKeyResult, ZeroboundsSignInView, ZeroboundsSignOutResult, ZeroboundsTurnUsage,
   ZeroboundsUsageSnapshot, ZeroboundsUseResetResult,
 } from './types.ts'
@@ -60,7 +57,7 @@ export {
   statusLine, turnLine, usageReport, untilLabel, utcLabel, judge, meterLine, backendName, backendSplit, compactTokens, limitLabel,
 } from './format.ts'
 export { SessionBudgets } from './budget.ts'
-export type { BudgetDecision, BudgetLimits } from './budget.ts'
+export type { BudgetLimits } from './budget.ts'
 export {
   DEFAULT_BASE_URL, zbJson, normalizeBaseURL, ZeroboundsApiError, fetchAccount, accountLabel, assertKeyOrigin, keyOriginRef,
   isSitePage, isLoopbackHostname, ZeroboundsKeyOriginError,
@@ -114,9 +111,9 @@ export interface Config {
   announcementsLine: 'off' | 'warnings' | 'all'
   /** Backend new chats ask for (staff only): `auto`, `gpu` or `tinker`. The CLI's `--backend` sets it. */
   backend: ZeroboundsBackend
-  /** Prompt tokens one chat (with its sub-agents) may send before it pauses to ask; 0 for no limit. */
+  /** Stop new calls once the chat and its sub-agents have used this many prompt tokens. 0 disables the cap. */
   sessionMaxPromptTokens: number
-  /** Requests one chat (with its sub-agents) may make before it pauses to ask; 0 for no limit. */
+  /** Maximum requests per chat, including sub-agents. 0 disables the cap. */
   sessionMaxRequests: number
   /** Model calls one chat (with its sub-agents) may run at once; the rest wait. 0 for no limit. */
   sessionMaxConcurrent: number
@@ -138,8 +135,8 @@ export const Config: z<Config> = z.object({
   maxRetryDelayMs: z.natural().min(1000).default(120_000),
   announcementsLine: z.union([z.const('off'), z.const('warnings'), z.const('all')]).default('all'),
   backend: z.union([z.const('auto'), z.const('gpu'), z.const('tinker')]).default('auto'),
-  sessionMaxPromptTokens: z.natural().default(20_000_000),
-  sessionMaxRequests: z.natural().default(1500),
+  sessionMaxPromptTokens: z.natural().default(0),
+  sessionMaxRequests: z.natural().default(0),
   sessionMaxConcurrent: z.natural().default(6),
 }) as z<Config>
 
@@ -209,7 +206,7 @@ export class ZeroboundsService extends TypertRemoteService {
   private accountInflight: Promise<ZeroboundsAccount | null> | undefined
   /** The in-app sign-in, if one was started since the Host came up. */
   private signInRun: { view: ZeroboundsSignInView; abort: AbortController } | undefined
-  /** Per-chat request, token and backend meter, allowance and concurrency cap. */
+  /** Per-chat request, token and backend counts, optional usage limits and concurrency cap. */
   readonly budgets: SessionBudgets
   /** Backend chosen per top-level Session in this Host run; others use `config.backend`. */
   private readonly backends = new Map<string, ZeroboundsBackend>()
@@ -229,7 +226,7 @@ export class ZeroboundsService extends TypertRemoteService {
       maxPromptTokens: config.sessionMaxPromptTokens,
       maxRequests: config.sessionMaxRequests,
       maxConcurrent: config.sessionMaxConcurrent,
-    }, (rootId, meter, signal) => this.askToContinue(rootId, meter, signal))
+    })
     this.adapter = new ZeroboundsAdapter({
       connection: () => this.connection(),
       resolveAttachments: () => ctx.get('attachments'),
@@ -283,44 +280,6 @@ export class ZeroboundsService extends TypertRemoteService {
       id = String(header.parentSession)
     }
     return id
-  }
-
-  /**
-   * Ask the person whether a chat that reached its allowance may keep going.
-   * Rejects when nobody can answer (headless): the call then fails with the limit.
-   * @param rootId - the top-level Session.
-   * @param meter - its counts at the limit.
-   * @param signal - aborted once no call waits for the answer.
-   * @returns the decision.
-   */
-  private async askToContinue(rootId: string, meter: ZeroboundsSessionMeter, signal: AbortSignal): Promise<BudgetDecision> {
-    const questions = this.ctx.get('userQuestions')
-    const agent = this.ctx.get('agents')?.get(brandString<SessionId>(rootId))
-    if (questions === undefined || agent === undefined) throw new Error('nobody to ask')
-    const KEEP = 'Keep going'
-    const UNLIMITED = 'No limit for this chat'
-    const STOP = 'Stop'
-    const answer = await questions.ask({
-      questions: [{
-        id: 'zerobounds-session-limit',
-        header: 'Usage limit',
-        question: `This chat has used ${meter.line}. Keep going?`,
-        detail: `It pauses at ${limitLabel(meter.limits) ?? 'its limit'}, counting sub-agents.`,
-        options: [
-          { label: KEEP, description: 'Allow the same amount again' },
-          { label: UNLIMITED },
-          { label: STOP },
-        ],
-      }],
-      agent,
-      signal,
-    })
-    const item = answer.answers[0]
-    const choice = item?.custom ?? item?.selected[0]
-    if (choice === KEEP) return 'continue'
-    if (choice === UNLIMITED) return 'unlimited'
-    agent.cancel({ kind: 'user' })
-    return 'stop'
   }
 
   /**
@@ -721,8 +680,7 @@ export class ZeroboundsService extends TypertRemoteService {
       handler: async ({ agent }) => {
         const snapshot = await this.refresh()
         const meter = this.budgets.meter(this.rootSession(String(agent.session.id)))
-        const limit = limitLabel(meter.limits)
-        const chat = `  This chat      ${meter.line}${limit === null ? '' : `; pauses at ${limit}`}`
+        const chat = `  This chat      ${meter.line}${meter.limitText === null ? '' : `; ${meter.limitText}`}`
         return { kind: 'success', text: `${usageReport(snapshot)}\n${chat}` }
       },
     })

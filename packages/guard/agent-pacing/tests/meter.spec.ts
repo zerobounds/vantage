@@ -75,7 +75,7 @@ describe('the read budget', () => {
     expect(meter.shouldRefuse()).toBe(false)
   })
 
-  it('grows the allowance by exactly one block on a synthesis, as the spend meter does', () => {
+  it('grows the allowance by exactly one block on a synthesis', () => {
     const meter = new PacingMeter(LIMITS)
     meter.record(output(400))
     meter.synthesised()

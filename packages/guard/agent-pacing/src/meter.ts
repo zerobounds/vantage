@@ -2,17 +2,9 @@
  * Per-agent pacing meter: how many model-direct tool calls an agent has made
  * since its last instruction, and how much it has taken in.
  *
- * The allowance design is lifted from the per-chat spend meter in
- * `@deepseek-ai/dsh-zerobounds`'s `budget.ts`: one allowance per subject,
- * `over()` as the only predicate, and a `continue` that grows the allowance by
- * exactly one configured block rather than clearing it. That meter counts
- * billed tokens per top-level session and asks the person at the limit, so it
- * cannot answer "has THIS agent read enough" — it has no per-agent or
- * per-tool-output axis, and a sub-agent shares its parent's row. This one adds
- * that axis and asks the model, not the person. Where an authoritative token
- * figure already exists it is read rather than recomputed: `contextTokens`
- * comes from the `usage` the agent loop logs on each assistant message, which
- * is the same input the spend meter consumes.
+ * Each agent has its own tool-output allowance. Context usage comes from
+ * the prompt token count logged on each assistant message, not the chat's
+ * cumulative token total across agents.
  * @module @deepseek-ai/dsh-agent-pacing/meter
  */
 
@@ -151,10 +143,7 @@ export class PacingMeter {
     this.denials += 1
   }
 
-  /**
-   * Accept a synthesis: clear the block and grow the allowance by one block,
-   * the same "keep going" arithmetic the spend meter applies at its limit.
-   */
+  /** A synthesis grants one more block of tool output when the read budget is exhausted. */
   synthesised(): void {
     this.blocked = false
     this.denials = 0

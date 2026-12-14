@@ -12,8 +12,7 @@
  *   Zerobounds" runs the browser flow on the Host (loopback callback), "Use a
  *   code instead" shows a device code, and "Add an API key" saves a pasted key;
  * - the usage pill in the composer dock, with a toast when a threshold is crossed;
- * - this chat's meter beside it (tokens and requests, sub-agents included; "Paused at limit"
- *   while the limit question is open);
+ * - this chat's meter beside it (tokens and requests, sub-agents included);
  * - for staff accounts: a GPU / Tinker tag on each reply (a warning tag when our GPUs failed
  *   and Tinker answered), and a Backend choice (Auto / GPU / Tinker) in the model menu.
  *

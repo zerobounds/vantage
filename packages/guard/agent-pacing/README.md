@@ -77,7 +77,7 @@ One Cordis plugin, no service and no `ctx` key. It observes and decides at five 
 | `subagent/end` | builds a trackable report from a child's closing message |
 | `agent/turn-stopping` | steers a lead that is ending a turn having dropped a report |
 
-`src/meter.ts` holds the per-agent counts. Its allowance design is taken from the per-chat spend meter in `@deepseek-ai/dsh-zerobounds` (`src/budget.ts`): one allowance per subject, `over()` as the only predicate, and a `continue` that grows the allowance by exactly one configured block. That meter counts billed tokens per top-level session and asks the person at its limit, so it cannot answer "has THIS agent read enough" — it has no per-agent or per-tool-output axis, and a sub-agent shares its parent's row. This meter adds that axis and asks the model instead. No second token counter is introduced: the context-window axis reads the `usage` the agent loop already logs on each assistant message, which is the same input the spend meter consumes.
+`src/meter.ts` tracks tool output separately for each agent. A synthesis grants another block of reading when the agent exhausts its allowance. Context usage comes from the `usage` the agent loop logs on each assistant message. The [Zerobounds chat meter](../../zerobounds/zerobounds/src/budget.ts) instead totals requests and tokens across the top-level Session and all its sub-agents.
 
 `src/bash-reads.ts` recognises a command whose whole pipeline is a plain reader over exactly one file. `src/scopes.ts` compares delegated areas by significant words rather than by string, because a lead writes "netdev subsystem" and "audit netdev drivers" for one area. `src/findings.ts` extracts the paths, symbols and constants a report names, and treats a report as carried when the lead's answer names one of them; a child that names nothing yields no report, so a negative result never forces a lead to keep working.
 
@@ -261,7 +261,7 @@ These limits define when the guards are a poor fit. They are current package con
 - **A single-file read with a `$` in the command is left to bash** — `$` disqualifies a command outright so `cat $HOME/x` is never read as a literal path, which also loses `sed -n '40,$p'`.
 - **The intake estimate is bytes divided by `bytesPerToken`**, not a tokenizer; the context-window axis carries the authoritative figure, and only when the provider reports `usage` and a context window.
 - **Compaction does not reset the meters** — a run that compacts keeps its call count and intake, so a compacted agent may be asked to summarise work no longer in its context.
-- **No per-tree aggregate** — counts are per agent, so ten sub-agents each below their read budget can still exhaust a shared context window; the per-chat spend meter in `@deepseek-ai/dsh-zerobounds` remains the only tree-wide limit.
+- **No per-tree aggregate** — ten sub-agents can each stay below their read budget while consuming a large number of tokens together. Optional Zerobounds chat limits apply across the tree.
 - **`simpleCommands` in `packages/experimental/forge-session` overlaps `src/bash-reads.ts`** — it already parses shell commands and knows `head`/`tail`/`cat` as filters. Lifting it into a non-experimental package and sharing it is deferred: this guard additionally needs `sed` range recognition, and a `guard/*` package should not depend on `experimental/*`.
 
 <a id="dev-note"></a>

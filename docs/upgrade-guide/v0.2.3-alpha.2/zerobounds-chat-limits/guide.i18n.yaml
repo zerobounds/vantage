@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.2/zerobounds-chat-limits/guide.md
+/:
+  en: 8e864eb383f0493b
+  zh: e7e019c0644ef9a2
+/zerobounds-chat-limits-are-opt-in:
+  en: 9c5358ce49a819a0
+  zh: bcd859c6fa55cdb3
+/zerobounds-chat-limits-are-opt-in/change:
+  en: dd349aa055a7f22f
+  zh: 0da9a338e478e4a5
+/zerobounds-chat-limits-are-opt-in/migration:
+  en: eb93328a3c8bc71b
+  zh: 25964e8cac787bf6
